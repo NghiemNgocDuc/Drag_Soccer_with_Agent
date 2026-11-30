@@ -250,3 +250,23 @@ def test_expired_search_returns_legal_seed_without_starting_physics(monkeypatch)
     assert move[0] == 6
     assert info["simulations"] == 0 and info["search_stop"] == "deadline"
     assert budget.current_search() is None
+
+
+def test_search_timing_includes_fallback_preparation(monkeypatch):
+    model = importlib.import_module("models.greedy_model")
+    state = physics.new_soccer_state(player_count=5)
+    clock = [100.0]
+    fallback = (4, 0.0, 50.0)
+
+    def prepare(*_args):
+        clock[0] += 0.025
+        return fallback
+
+    monkeypatch.setattr(budget.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(tactics, "quick_move", prepare)
+    monkeypatch.setattr(tactics, "tactical_candidates", lambda *_a, **_k: [fallback])
+    monkeypatch.setattr(physics, "_build_space", lambda *_: pytest.fail("Expired search started physics"))
+    info = {}
+    assert budget.get_model_move(model, state, True, budget_s=0, diagnostics=info) == fallback
+    assert info["search_ms"] == 25.0
+    assert info["simulations"] == 0 and info["search_stop"] == "deadline"

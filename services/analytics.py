@@ -18,15 +18,14 @@ Design principles:
     the build is "better".
   - pandas/NumPy are used for the mechanical parts (grouping, sorting);
     the statistics themselves come from scipy (fisher_exact,
-    chi2_contingency, binomtest) — standard, reviewable methods.
+    chi2_contingency) — standard, reviewable methods.
 """
 from __future__ import annotations
 import math
-from collections import Counter
 
 import numpy as np
 import pandas as pd
-from scipy.stats import chi2_contingency, fisher_exact, binomtest
+from scipy.stats import chi2_contingency, fisher_exact
 
 #  Sample-size floors (the honesty thresholds) 
 MIN_MATCHES_FOR_BUILD_ANALYSIS = 10   # total summaries before any build claim
@@ -348,7 +347,6 @@ def custom_models_vs_builtins(entries: list[dict],
             base = per_opponent.get(opp)
             if not base or not base.get("entries"):
                 continue
-            rates = [v["win_rate"] for v in base["entries"]]
             rows.append({
                 "opponent": opp,
                 "model_win_rate": float(d.get("win_rate", 0)),

@@ -86,30 +86,59 @@ def plan_target(state, side, index):
     return _world(points[cursor], side)
 
 
-def advance_plans(state, trajectory):
-    """Commit progress only from real physical positions, never predictions."""
-    for side, suffix, track in ((True, "a", "a"), (False, "b", "b")):
-        progress = [0] * 5
-        any_plan = False
-        for index in range(5):
-            plan = _plan(state, side, index)
-            if plan is None:
-                continue
-            any_plan = True
-            points = plan["points"]
-            cursor = _cursor(state, side, index, len(points))
-            for frame in trajectory:
-                roster = frame.get(track, [])
-                if index >= len(roster):
+class ProgressTracker:
+    """Bounded route progress observed before replay/prediction frame thinning.
+
+    The tracker owns no match state and never changes it. Live moves commit its
+    result to the match; predictions commit it only to a detached successor.
+    """
+    def __init__(self, state):
+        self.progress = {}
+        self.routes = []
+        if not state.get("player_plans_a") and not state.get("player_plans_b"):
+            return
+        for side, suffix in ((True, "a"), (False, "b")):
+            for index in range(5):
+                plan = _plan(state, side, index)
+                if plan is None:
                     continue
-                while cursor < len(points) - 1:
-                    target = _world(points[cursor], side)
-                    if math.hypot(roster[index]["x"] - target["x"], roster[index]["y"] - target["y"]) > ARRIVAL:
-                        break
-                    cursor += 1
+                progress = self.progress.setdefault("player_plan_progress_" + suffix, [0] * 5)
+                points = tuple(_world(point, side) for point in plan["points"])
+                progress[index] = _cursor(state, side, index, len(points))
+                if progress[index] < len(points) - 1:
+                    self.routes.append((side, index, points, progress))
+
+    def observe(self, position):
+        """Read only active route pawns via position(side, index) -> (x, y)."""
+        for side, index, points, progress in self.routes:
+            cursor = progress[index]
+            if cursor >= len(points) - 1:
+                continue
+            point = position(side, index)
+            if point is None:
+                continue
+            x, y = point
+            while cursor < len(points) - 1:
+                target = points[cursor]
+                if math.hypot(x - target["x"], y - target["y"]) > ARRIVAL:
+                    break
+                cursor += 1
             progress[index] = cursor
-        if any_plan:
-            state["player_plan_progress_" + suffix] = progress
+
+    def snapshot(self):
+        return tuple((key, tuple(values)) for key, values in self.progress.items())
+
+
+def advance_plans(state, trajectory):
+    """Commit route progress from the supplied physical roster samples."""
+    tracker = ProgressTracker(state)
+    for frame in trajectory:
+        def position(side, index):
+            roster = frame.get("a" if side else "b", [])
+            return (roster[index]["x"], roster[index]["y"]) if index < len(roster) else None
+        tracker.observe(position)
+    for key, values in tracker.snapshot():
+        state[key] = list(values)
 
 
 def reset_progress(state):

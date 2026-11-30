@@ -5,6 +5,10 @@ speculative physics runs per decision**. Completed candidates are retained when
 either limit is reached. This deliberately reduces deep lookahead and ensemble
 exploration; it does not establish a higher win rate.
 
+See [faster and stronger AI research](ai-speed-strength-research.md) for the
+measured physics bookkeeping optimization, current reply-search limitations,
+and a proposed offline expert/student training and evaluation workflow.
+
 Completed online soccer matches can now train a bounded outcome-value advisor.
 Updates require whole-match holdout evidence and mirrored physical validation;
 ordinary scoring reads only cached, immutable coefficients and adds no physics

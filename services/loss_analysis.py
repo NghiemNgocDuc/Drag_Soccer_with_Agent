@@ -19,7 +19,7 @@ import math
 
 from models.soccer_logic import (
     new_soccer_state, apply_kick, apply_penalty_kick,
-    FIELD_W, GOAL_Y1, GOAL_Y2, BALL_R,
+    FIELD_W, GOAL_Y1, GOAL_Y2,
 )
 
 from db import decision_traces as _traces

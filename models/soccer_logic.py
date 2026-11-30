@@ -2,6 +2,7 @@
 from __future__ import annotations
 import math
 import time
+from copy import deepcopy
 import pymunk
 from models.search_budget import current_search
 from models.formations import five_player_positions, formation_id
@@ -679,6 +680,10 @@ def _contain_players(bodies):
     for body in bodies:
         edge = body._pitch_edge
         x, y = body.position
+        # Almost every pawn is already inside. Avoid four clamp calls per
+        # pawn/substep while retaining the repair path for every other case.
+        if edge <= x <= FIELD_W-edge and edge <= y <= FIELD_H-edge:
+            continue
         nx, ny = max(edge, min(FIELD_W-edge, x)), max(edge, min(FIELD_H-edge, y))
         if nx == x and ny == y:
             continue
@@ -1007,7 +1012,7 @@ def _referee_step(ref_body, ball_body, dt: float, ball_pos=None, ball_vel=None) 
 
 
 def _sim(space, bodies_a, bodies_b, ball_body, ref_body, kicker_idx, is_player_a,
-         max_steps=_PM_MAX_STEPS, vz0=0.0, ball_pivot=None, search=None):
+         max_steps=_PM_MAX_STEPS, vz0=0.0, ball_pivot=None, search=None, progress=None):
     """Advance one deterministic world, recording real contacts and physical time."""
     kicker = (bodies_a if is_player_a else bodies_b)[kicker_idx]
     trajectory = []
@@ -1021,6 +1026,13 @@ def _sim(space, bodies_a, bodies_b, ball_body, ref_body, kicker_idx, is_player_a
     friction_force = None
     elapsed = 0.0
     position_cache = {}
+
+    def route_position(side, index):
+        roster = bodies_a if side else bodies_b
+        if index >= len(roster):
+            return None
+        pos = roster[index].position
+        return round(pos.x, 1), round(pos.y, 1)
 
     def frame(ball_pos, ref_pos):
         point = {"x": round(ball_pos.x, 1), "y": round(ball_pos.y, 1),
@@ -1036,6 +1048,8 @@ def _sim(space, bodies_a, bodies_b, ball_body, ref_body, kicker_idx, is_player_a
             point["contact"] = True
         trajectory.append(point)
 
+    if progress is not None and progress.routes:
+        progress.observe(route_position)
     frame(ball_body.position, ref_body.position)
     for step in range(max_steps):
         if search is not None and step % 8 == 0:
@@ -1067,6 +1081,10 @@ def _sim(space, bodies_a, bodies_b, ball_body, ref_body, kicker_idx, is_player_a
             if scored:
                 break
         ball_pos, ball_vel = ball_body.position, ball_body.velocity
+        # Observe all physical frames, including those omitted from the sparse
+        # search/replay output. Entering then leaving a waypoint still counts.
+        if progress is not None and progress.routes:
+            progress.observe(route_position)
         if search is None:
             _referee_step(ref_body, ball_body, frame_dt, ball_pos, ball_vel)
             frame(ball_pos, ref_body.position)
@@ -1115,6 +1133,17 @@ def _launch_support(state, bodies_a, bodies_b, player_idx, angle_deg, power, sid
         _launch_kicker(state, body, index, angle, strength, teammate_side)
 
 
+class _PredictionResult(tuple):
+    """The legacy pair plus immutable, bounded successor metadata."""
+    def __new__(cls, trajectory, scored, plan_progress=()):
+        result = super().__new__(cls, (trajectory, scored))
+        result.plan_progress = plan_progress
+        return result
+
+    def __getnewargs__(self):
+        return self[0], self[1], self.plan_progress
+
+
 def simulate_kick(
     state: dict,
     player_idx: int,
@@ -1141,15 +1170,80 @@ def simulate_kick(
     kicker = (bodies_a if is_player_a else bodies_b)[player_idx]
     vz0 = _launch_kicker(state, kicker, player_idx, angle_deg, power, is_player_a)
     _launch_support(state, bodies_a, bodies_b, player_idx, angle_deg, power, is_player_a)
+    from models.player_plans import ProgressTracker
+    progress = ProgressTracker(state)
 
     trajectory, scored, _ = _sim(space, bodies_a, bodies_b, ball_body, ref_body, player_idx, is_player_a,
-                               vz0=vz0, ball_pivot=ball_pivot, search=search)
+                               vz0=vz0, ball_pivot=ball_pivot, search=search, progress=progress)
 
     # Misses still contain the launched pawn: prediction and playback agree.
-    result = _sample_trajectory(trajectory), scored
+    result = _PredictionResult(_sample_trajectory(trajectory), scored, progress.snapshot())
     if search is not None:
         search.record(state, move, is_player_a, result)
     return result
+
+
+def _commit_regular_kick(state, final, scored, side, plan_progress, *, live):
+    """Commit one settled physical outcome; live clocks are optional."""
+    state["ball"].update(x=final["x"], y=final["y"], z=final.get("z", 0.0))
+    for key, track in (("players_a", "a"), ("players_b", "b")):
+        for player, point in zip(state[key], final[track]):
+            player.update(x=point["x"], y=point["y"])
+    if live:
+        state["referee"] = dict(final["ref"])
+    for key, values in plan_progress:
+        state[key] = list(values)
+    if scored in ("A", "B"):
+        state["score_" + scored.lower()] += 1
+        state["ball"] = {"x": FIELD_W / 2, "y": FIELD_H / 2, "z": 0.0}
+        _reset_players(state)
+        state["referee"] = {"x": REFEREE_POS[0], "y": REFEREE_POS[1]}
+    state["kick_count"] = state.get("kick_count", 0) + 1
+    state["is_player_a"] = not side
+    state["_finalized"] = False
+    if live:
+        state["turn_start_time"] = time.time()
+
+    sa, sb = state["score_a"], state["score_b"]
+    hl = state.get("half_length", _HALF_DEFAULT)
+    gw = state.get("win_goal_limit", _WIN_DEFAULT)
+    if hl <= 0 and sa >= gw:
+        state.update(game_over=True, winner="A")
+    elif hl <= 0 and sb >= gw:
+        state.update(game_over=True, winner="B")
+    elif live:
+        advance_match_clock(state)
+
+
+def simulate_transition(
+    state: dict,
+    player_idx: int,
+    angle_deg: float,
+    power: float,
+    is_player_a: bool,
+) -> tuple[list[dict], str | None, dict]:
+    """Predict a regular kick and its detached, authoritative successor.
+
+    Reuses simulate_kick's request-local physics cache and search budget. Full
+    rosters, stats, plans and goal resets use the live commit path. Lookahead
+    freezes wall-clock periods, turn timestamps and cosmetic referee motion;
+    it does not append replay history. First-to-goal terminal results still
+    apply. Shootouts require their dedicated lifecycle and are rejected here.
+    """
+    if state.get("penalty_shootout"):
+        raise ValueError("Penalty shootouts do not support regular kick transitions")
+    if state.get("game_over") or state.get("match_started") is False:
+        raise ValueError("A prediction transition requires a running match")
+    result = simulate_kick(state, player_idx, angle_deg, power, is_player_a)
+    trajectory, scored = result
+    successor = deepcopy({key: value for key, value in state.items()
+                          if key not in ("move_history", "snapshots", "history")})
+    for key in ("move_history", "snapshots", "history"):
+        if key in state:
+            successor[key] = []
+    _commit_regular_kick(successor, trajectory[-1], scored, is_player_a,
+                         result.plan_progress, live=False)
+    return trajectory, scored, successor
 
 
 def apply_kick(
@@ -1165,28 +1259,14 @@ def apply_kick(
     kicker = (bodies_a if is_player_a else bodies_b)[player_idx]
     vz0 = _launch_kicker(state, kicker, player_idx, angle_deg, power, is_player_a)
     _launch_support(state, bodies_a, bodies_b, player_idx, angle_deg, power, is_player_a)
+    from models.player_plans import ProgressTracker
+    progress = ProgressTracker(state)
 
-    trajectory, scored, _ = _sim(space, bodies_a, bodies_b, ball_body, ref_body, player_idx, is_player_a, vz0=vz0, ball_pivot=ball_pivot)
+    trajectory, scored, _ = _sim(space, bodies_a, bodies_b, ball_body, ref_body, player_idx, is_player_a,
+                               vz0=vz0, ball_pivot=ball_pivot, progress=progress)
 
     #  Decimate trajectory 
     traj_out = _sample_trajectory(trajectory)
-
-    #  Update state 
-    final = traj_out[-1]
-    state["ball"]["x"] = final["x"]
-    state["ball"]["y"] = final["y"]
-    state["ball"]["z"] = final.get("z", 0.0)
-
-    # Update player positions from pymunk bodies
-    for i, body in enumerate(bodies_a):
-        state["players_a"][i]["x"] = round(body.position.x, 1)
-        state["players_a"][i]["y"] = round(body.position.y, 1)
-    for i, body in enumerate(bodies_b):
-        state["players_b"][i]["x"] = round(body.position.x, 1)
-        state["players_b"][i]["y"] = round(body.position.y, 1)
-    # Update referee position from pymunk body
-    state["referee"]["x"] = round(ref_body.position.x, 1)
-    state["referee"]["y"] = round(ref_body.position.y, 1)
 
     kick_endpoint = {"x": round(kicker.position.x, 1), "y": round(kicker.position.y, 1)}
 
@@ -1203,25 +1283,7 @@ def apply_kick(
         f"angle={round(angle_deg)}{chr(176)} power={round(power)}{scored_text}{miss_text}"
     )
 
-    from models.player_plans import advance_plans
-    advance_plans(state, traj_out)
-
-    #  Score handling 
-    if scored == "A":
-        state["score_a"] += 1
-        state["ball"] = {"x": FIELD_W / 2, "y": FIELD_H / 2, "z": 0.0}
-        _reset_players(state)
-        state["referee"] = {"x": REFEREE_POS[0], "y": REFEREE_POS[1]}
-    elif scored == "B":
-        state["score_b"] += 1
-        state["ball"] = {"x": FIELD_W / 2, "y": FIELD_H / 2, "z": 0.0}
-        _reset_players(state)
-        state["referee"] = {"x": REFEREE_POS[0], "y": REFEREE_POS[1]}
-
-    state["kick_count"] = state.get("kick_count", 0) + 1
-    state["is_player_a"] = not is_player_a
-    state["turn_start_time"] = time.time()
-    state["_finalized"] = False
+    _commit_regular_kick(state, traj_out[-1], scored, is_player_a, progress.snapshot(), live=True)
 
     state["move_history"].append({
         "desc":       desc,
@@ -1231,18 +1293,5 @@ def apply_kick(
         "power":      round(power, 1),
         "scored":     scored,
     })
-
-    sa, sb = state["score_a"], state["score_b"]
-    hl = state.get("half_length", _HALF_DEFAULT)
-    gw = state.get("win_goal_limit", _WIN_DEFAULT)
-
-    if hl <= 0 and sa >= gw:
-        state["game_over"] = True
-        state["winner"] = "A"
-    elif hl <= 0 and sb >= gw:
-        state["game_over"] = True
-        state["winner"] = "B"
-    else:
-        advance_match_clock(state)
 
     return traj_out, scored, desc, kick_endpoint, push_result

@@ -1,5 +1,5 @@
 import logging
-from config import PINECONE_API_KEY, PINECONE_ENV, PINECONE_INDEX
+from config import PINECONE_API_KEY, PINECONE_INDEX
 
 _client = None
 _index = None

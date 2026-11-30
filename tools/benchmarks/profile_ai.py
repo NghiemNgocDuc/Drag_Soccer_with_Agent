@@ -26,6 +26,10 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 PREFIX = "AI_PROFILE "
+QUALITY_NOTE = (
+    "Single-move physical outcomes are tactical proxies, not match win rate or measured playing strength. "
+    "Legacy reports retain only their final repeat; missing repeat evidence is not reconstructed."
+)
 
 
 def catalog() -> dict[str, str]:
@@ -69,8 +73,10 @@ def move_outcome(physics, state: dict, move, is_a: bool) -> dict:
     bx, by = current["ball"]["x"], current["ball"]["y"]
     trajectory, scored, *_ = physics.apply_kick(current, *move, is_a)
     final = trajectory[-1]
-    ours = current["players_a"] if is_a else current["players_b"]
-    theirs = current["players_b"] if is_a else current["players_a"]
+    # A goal resets current's rosters for kickoff. Measure possession against
+    # the same physical endpoint as the ball, before that reset.
+    ours = final["a" if is_a else "b"]
+    theirs = final["b" if is_a else "a"]
     ours_distance = min(math.hypot(p["x"] - final["x"], p["y"] - final["y"]) for p in ours)
     theirs_distance = min(math.hypot(p["x"] - final["x"], p["y"] - final["y"]) for p in theirs)
     return {
@@ -93,7 +99,8 @@ def worker(model_id: str, count: int, scenario: str, repeats: int,
 
     sample = {"status": "importing", "model": model_id, "players": count,
               "scenario": scenario, "side": side, "decision_mode": decision_mode,
-              "simulations": 0, "simulation_calls": 0, "physics_ms": 0.0}
+              "simulations": 0, "simulation_calls": 0, "physics_ms": 0.0,
+              "repeat_results": []}
     emit(sample)
     original = physics.simulate_kick
     original_build = physics._build_space
@@ -114,7 +121,9 @@ def worker(model_id: str, count: int, scenario: str, repeats: int,
         finally:
             sample["physics_ms"] += (time.perf_counter() - started) * 1000
             if sample["simulation_calls"] % 5 == 0:
-                emit(sample)
+                # Do not serialize all previous repeats inside the decision
+                # timer. Full evidence is emitted before repeats and at finish.
+                emit({key: value for key, value in sample.items() if key != "repeat_results"})
 
     physics.simulate_kick = measured
     service = None
@@ -138,7 +147,8 @@ def worker(model_id: str, count: int, scenario: str, repeats: int,
     elapsed, cpu_times, simulations, physics_times, calls, fallbacks = [], [], [], [], [], []
     is_a = side == "a"
     for repeat in range(repeats):
-        random.seed(100 + repeat)
+        seed = 100 + repeat
+        random.seed(seed)
         sample.update(status="running", repeat=repeat + 1, simulations=0,
                       simulation_calls=0, physics_ms=0.0)
         emit(sample)
@@ -170,6 +180,16 @@ def worker(model_id: str, count: int, scenario: str, repeats: int,
         sample["move"] = [index, angle, power]
         sample["status"] = "checking_outcome"
         sample["outcome"] = move_outcome(physics, state, sample["move"], is_a)
+        # Outcome verification is intentionally outside the timed decision and
+        # physics counters. Keep each seed's evidence, not just the last move.
+        sample["repeat_results"].append({
+            "repeat": repeat + 1, "seed": seed,
+            "move": list(sample["move"]), "legal_move": sample["legal_move"],
+            "outcome": sample["outcome"],
+            "decision_ms": round(elapsed[-1], 3), "cpu_ms": round(cpu_times[-1], 3),
+            "simulations": simulations[-1], "simulation_calls": calls[-1],
+            "physics_ms": round(physics_times[-1], 3), "search_info": dict(info),
+        })
     sample.update(status="ok", repeats=repeats,
                   median_ms=round(statistics.median(elapsed), 3),
                   max_ms=round(max(elapsed), 3),
@@ -235,6 +255,47 @@ def run_case(model_id: str, count: int, scenario: str, repeats: int,
     return result
 
 
+def outcome_observations(result: dict) -> list[dict]:
+    """Use observed repeats, or one legacy final outcome without inventing seeds."""
+    rows = result.get("repeat_results")
+    if rows is not None:
+        return [{**row, "side": result.get("side", "a")} for row in rows]
+    return [{"outcome": result.get("outcome"), "legal_move": result.get("legal_move"),
+             "side": result.get("side", "a")}]
+
+
+def quality_proxies(observations: list[dict]) -> dict:
+    measured = [row for row in observations if row.get("outcome") is not None]
+    progress = [row["outcome"]["forward_progress_px"] for row in measured
+                if "forward_progress_px" in row["outcome"]]
+    return {
+        "observed_decisions": len(observations), "observed_outcomes": len(measured),
+        "legal_decisions": sum(row.get("legal_move") is True for row in observations),
+        "illegal_decisions": sum(row.get("legal_move") is False for row in observations),
+        "legality_not_recorded": sum(row.get("legal_move") is None for row in observations),
+        "moving_ball_decisions": sum(row["outcome"].get("ball_displacement_px", 0) > 1
+                                     for row in measured),
+        "goals": sum(row["outcome"].get("scored") == row["side"].upper() for row in measured),
+        "own_goals": sum(row["outcome"].get("scored") in ("A", "B")
+                         and row["outcome"]["scored"] != row["side"].upper() for row in measured),
+        "closer_to_ball_decisions": sum(row["outcome"].get("ours_closer_to_ball") is True
+                                        for row in measured),
+        "median_forward_progress_px": round(statistics.median(progress), 3) if progress else None,
+        "note": QUALITY_NOTE,
+    }
+
+
+def repeat_latency(rows: list[dict]) -> dict:
+    elapsed = sorted(row["decision_ms"] for row in rows)
+    return {
+        "observed_repeats": len(elapsed),
+        "median_ms": round(statistics.median(elapsed), 3) if elapsed else None,
+        "p95_ms": elapsed[math.ceil(.95 * len(elapsed)) - 1] if elapsed else None,
+        "max_ms": max(elapsed) if elapsed else None,
+        "percentile_method": "nearest_rank",
+    }
+
+
 def summarize(results: list[dict]) -> dict:
     summary = {}
     for name in dict.fromkeys(result["model"] for result in results):
@@ -253,35 +314,60 @@ def summarize(results: list[dict]) -> dict:
                 result["outcome"]["forward_progress_px"] for result in completed
                 if "outcome" in result), 3)
                 if any("outcome" in result for result in completed) else None,
+            # Original case-level fields above remain compatible. These added
+            # fields use every retained decision instead of the final repeat.
+            "repeat_latency": repeat_latency([
+                row for result in completed for row in result.get("repeat_results", [])]),
+            "quality_proxies": quality_proxies([
+                row for result in completed for row in outcome_observations(result)]),
+            "legacy_final_outcome_cases": sum("repeat_results" not in result for result in completed),
         }
     return summary
 
 
 def compare(before: dict, after: dict) -> dict:
-    import models.soccer_logic as physics
-
     def key(result):
         # Original profiles predating side selection always measured team A.
         return result["model"], result["players"], result["scenario"], result.get("side", "a")
 
     baseline = {key(result): result for result in before["results"] if result["status"] == "ok"}
     matches = []
+    paired_before, paired_after = [], []
     for result in after["results"]:
         prior = baseline.get(key(result))
         if prior is None or result["status"] != "ok":
             continue
         prior_outcome = prior.get("outcome")
         if prior_outcome is None and "move" in prior:
-            state = make_state(physics, result["players"], result["scenario"], result["side"])
-            prior_outcome = move_outcome(physics, state, prior["move"], result["side"] == "a")
+            import models.soccer_logic as physics
+
+            side = result.get("side", "a")
+            state = make_state(physics, result["players"], result["scenario"], side)
+            prior_outcome = move_outcome(physics, state, prior["move"], side == "a")
+        prior_repeats = {(row["repeat"], row["seed"]): row
+                         for row in prior.get("repeat_results", [])}
+        repeat_pairs = []
+        for row in result.get("repeat_results", []):
+            old = prior_repeats.get((row["repeat"], row["seed"]))
+            if old is None:
+                continue
+            # Pair only recorded matching seeds/ordinals. Legacy aggregate
+            # timings and final outcomes cannot stand in for individual runs.
+            repeat_pairs.append({"repeat": row["repeat"], "seed": row["seed"],
+                                 "before": old, "after": row})
+            paired_before.append({**old, "side": result.get("side", "a")})
+            paired_after.append({**row, "side": result.get("side", "a")})
         matches.append({
             "model": result["model"], "players": result["players"],
-            "scenario": result["scenario"], "side": result["side"],
+            "scenario": result["scenario"], "side": result.get("side", "a"),
             "before_ms": prior["median_ms"], "after_ms": result["median_ms"],
             "before_simulations": prior["median_simulations"],
             "after_simulations": result["median_simulations"],
             "before_outcome": prior_outcome,
             "after_outcome": result.get("outcome"),
+            "repeat_pairs": repeat_pairs,
+            "before_recorded_repeats": len(prior.get("repeat_results", [])),
+            "after_recorded_repeats": len(result.get("repeat_results", [])),
         })
     return {
         "matched_cases": len(matches),
@@ -293,9 +379,15 @@ def compare(before: dict, after: dict) -> dict:
             and row["before_outcome"]["ball_displacement_px"] > 1 for row in matches),
         "after_moving_ball_cases": sum(row["after_outcome"] is not None
             and row["after_outcome"]["ball_displacement_px"] > 1 for row in matches),
+        "matched_repeats": len(paired_before),
+        "before_paired_repeat_latency": repeat_latency(paired_before),
+        "after_paired_repeat_latency": repeat_latency(paired_after),
+        "before_paired_quality_proxies": quality_proxies(paired_before),
+        "after_paired_quality_proxies": quality_proxies(paired_after),
         "cases": matches,
         "note": "Matched completed cases only; historical interrupted/timeout cases are excluded. "
-                "Historical moves are checked against the same current, unbudgeted match physics."
+                "Historical moves without stored outcomes are checked against current, unbudgeted match physics. "
+                "Repeat comparisons require matching recorded seeds and repeat ordinals. " + QUALITY_NOTE,
     }
 
 
@@ -420,6 +512,7 @@ def main() -> int:
                                  "attack": "Ball at 70% width, striker 60px behind, marker 100px ahead",
                                  "defense": "Ball at 22% width, striker 60px behind, marker 100px ahead"},
               "external_services": False, "decision_timings_exclude_import": True,
+              "decision_timings_exclude_outcome_verification": True, "quality_note": QUALITY_NOTE,
               "repeats": args.repeats, "subprocess_limit_s": args.timeout,
               "decision_mode": args.decision_mode, "results": []}
     for count in args.counts:

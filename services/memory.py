@@ -29,7 +29,7 @@ import time
 import json
 import re
 import hashlib
-from collections import defaultdict, Counter
+from collections import defaultdict
 
 from db.redis_client import r as _redis
 
@@ -54,7 +54,6 @@ def _extract_facts(messages: list[dict], category: str) -> list[str]:
     """Extract atomic facts from messages. Very fast, no LLM."""
     facts = []
     for m in messages:
-        role = m.get("role","")
         content = m.get("content","") or m.get("body","") or ""
         if not content:
             continue

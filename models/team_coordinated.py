@@ -12,7 +12,10 @@ DESCRIPTION = "Open passing lanes, spaced forward support runs, defensive cover 
 def get_ai_move(state, is_player_a):
     search = current_search()
     allowed = search.allowed if search is not None and search.side == is_player_a else None
-    candidates = tactical_candidates(state, is_player_a, allowed, max_candidates=8)
+    from models.expert_search import ordered_candidates
+    from models.student_policy import get_model, supported_state
+    count = 6 if get_model() is not None and supported_state(state) else 8
+    candidates = ordered_candidates(state, is_player_a, allowed, count=count, student=True)
     best_move = candidates[0]
     best_value = float("-inf")
     target = "A" if is_player_a else "B"

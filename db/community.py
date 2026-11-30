@@ -4,7 +4,6 @@ Public models are user_models.is_public=true. Likes/comments are separate tables
 (model_likes, model_comments) so we never expose private code via RLS.
 """
 from __future__ import annotations
-import time
 from datetime import datetime, timezone
 
 def _svc():

@@ -8,7 +8,6 @@ Rules:
 """
 from __future__ import annotations
 import uuid
-import time
 from datetime import datetime, timezone
 
 CLAN_NAME_MIN = 2

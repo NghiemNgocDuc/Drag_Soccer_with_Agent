@@ -4,7 +4,7 @@ import math
 import importlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from models.soccer_logic import new_soccer_state, apply_kick, FIELD_W, FIELD_H, GOAL_Y1, GOAL_Y2, BALL_R, _MARGIN
+from models.soccer_logic import new_soccer_state, apply_kick, FIELD_W, FIELD_H, GOAL_Y1, GOAL_Y2
 
 GOAL_CENTER_Y = (GOAL_Y1 + GOAL_Y2) / 2
 

@@ -70,6 +70,29 @@ class SearchBudget:
         self.best_move = quick_move(state, side, self.allowed)
         self.best_value = float("-inf")
         self.reason = None
+        self.owner = None
+        self.completed_move = None
+        self.completed_depth = 0
+
+    def complete_tier(self, state, side, records, depth):
+        """Publish comparable root values only after the whole tier completes."""
+        if state is not self.state or side != self.side or depth < 1 or not records:
+            return
+        checked = []
+        for row in records:
+            move = tuple(row['move'])
+            value = float(row['value'])
+            if (move[0] not in self.allowed or not math.isfinite(value)
+                    or self._key(state, move, side) not in self.cache):
+                raise ValueError('Incomplete or invalid root tier')
+            checked.append((value, move))
+        self.completed_move = max(checked, key=lambda item: item[0])[1]
+        self.completed_depth = depth
+
+    def selected_move(self):
+        if self.best_value >= 10000.0 or self.completed_move is None:
+            return self.best_move
+        return self.completed_move
 
     def checkpoint(self):
         if self.cancelled.is_set() or time.perf_counter() >= self.deadline:
@@ -142,7 +165,8 @@ experts share the parent budget instead of starting another complete search.
     if not is_builtin(model):
         return model.get_ai_move(state, is_player_a)
     from models.experience_policy import using_model
-    with using_model():
+    from models import student_policy
+    with using_model(), student_policy.using_model(student_policy.get_model()):
         return _builtin_move(model, state, is_player_a, allowed_players=allowed_players,
                              budget_s=budget_s, max_simulations=max_simulations,
                              diagnostics=diagnostics, cancelled=cancelled)
@@ -154,6 +178,9 @@ def _builtin_move(model, state, is_player_a, *, allowed_players=None,
     from models.soccer_logic import normalize_kick, simulate_kick
     from models.tactics import tactical_candidates
 
+    # Include fallback construction in the reported decision time as well as
+    # the search itself; callers pay for both, including expired searches.
+    started = time.perf_counter()
     search = SearchBudget(
         state, is_player_a, allowed_players,
         DEFAULT_BUDGET_S if budget_s is None else budget_s,
@@ -161,8 +188,8 @@ def _builtin_move(model, state, is_player_a, *, allowed_players=None,
         cancelled,
         evaluator=getattr(model, "evaluate_move", None),
     )
+    search.owner = model.__name__
     token = _current.set(search)
-    started = time.perf_counter()
     try:
         # The Q-table already makes a sub-millisecond decision. Preserve that
         # fast path and its learning metadata; constraints still apply.
@@ -176,7 +203,12 @@ def _builtin_move(model, state, is_player_a, *, allowed_players=None,
             return search.best_move
 
         scoring = {"evaluator": search.evaluator} if search.evaluator is not None else {}
-        for move in tactical_candidates(state, is_player_a, search.allowed, max_candidates=4, **scoring):
+        seeds = [] if model.__name__ == 'models.expectimax' else tactical_candidates(
+            state, is_player_a, search.allowed, max_candidates=4, **scoring)
+        if model.__name__ == 'models.team_coordinated':
+            from models.expert_search import ordered_candidates
+            seeds = ordered_candidates(state, is_player_a, search.allowed, count=4, student=True)
+        for move in seeds:
             result = simulate_kick(state, *move, is_player_a)
             if result[1] == ("A" if is_player_a else "B"):
                 return search.best_move
@@ -201,5 +233,6 @@ def _builtin_move(model, state, is_player_a, *, allowed_players=None,
                 "cache_hits": search.cache_hits,
                 "search_ms": round((time.perf_counter() - started) * 1000, 1),
                 "search_stop": search.reason,
+                "reply_depth": search.completed_depth,
             })
-    return search.best_move
+    return search.selected_move()

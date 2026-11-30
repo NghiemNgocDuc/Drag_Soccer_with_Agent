@@ -309,6 +309,7 @@ Core integration settings are listed in [.env.example](.env.example). Email, ana
 | Guide | Covers |
 | --- | --- |
 | [AI responsiveness](docs/ai-responsiveness.md) | Bounded thinking, team tactics, timing results, and verification |
+| [AI speed and strength research](docs/ai-speed-strength-research.md) | Profiled bottlenecks, exact speed optimization, and a proposed expert/student training workflow |
 | [Gameplay smoothness](docs/gameplay-smoothness.md) | Synchronized motion, interpolation, camera timing, and replay transitions |
 | [Physics](docs/physics.md) | Simulation rules, contacts, resistance, and tuning |
 | [Players and controls](docs/player-controls.md) | Input rules, player models, and turn handling |

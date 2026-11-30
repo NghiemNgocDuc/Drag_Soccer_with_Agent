@@ -6,7 +6,7 @@ Lightweight vs ppo_actor_critic: fewer powers (1) and 5° sweep -> ~60 sims, ~12
 """
 from __future__ import annotations
 import math
-from models.soccer_logic import simulate_kick, FIELD_W, GOAL_Y1, GOAL_Y2
+from models.soccer_logic import simulate_kick, simulate_transition, FIELD_W, GOAL_Y1, GOAL_Y2
 from models.common import progress_score, goal_targets, aim_through, dist_to_goal, suggested_powers, needs_clear
 
 MODEL_NAME="A2C Lite"
@@ -57,7 +57,11 @@ def get_ai_move(state, is_player_a):
             key=round(ang)
             if key in seen: continue
             seen.add(key)
-            traj,scored=simulate_kick(state,pi,ang,pw,is_player_a)
+            if state.get('penalty_shootout') or state.get('game_over') or state.get('match_started') is False:
+                traj,scored=simulate_kick(state,pi,ang,pw,is_player_a)
+                successor = state
+            else:
+                traj,scored,successor=simulate_transition(state,pi,ang,pw,is_player_a)
             if scored==target:
                 return (pi,ang,pw)
             if scored:
@@ -65,11 +69,7 @@ def get_ai_move(state, is_player_a):
             if len(traj)<=1:
                 continue
             end=traj[-1]
-            nxt=dict(state)
-            nxt=dict(state)
-            tmp=dict(state)
-            tmp["ball"]={"x":end["x"],"y":end["y"]}
-            V_next=_critic(tmp, is_player_a)
+            V_next=_critic(successor, is_player_a)
             adv= (V_next - V_cur)
             # add small on-target bonus to advantage
             if GOAL_Y1 <= end["y"] <= GOAL_Y2:
