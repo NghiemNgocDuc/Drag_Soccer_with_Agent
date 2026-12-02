@@ -136,6 +136,14 @@ and prediction/execution parity. `tests/backend/test_physics_api.py` checks malf
 saved caps and reset settings through HTTP. Existing physics/playback and penalty
 tests also run; the legacy penalty checker now raises on failures.
 
+`tests/backend/test_physics_sequences.py` adds 54 deterministic multi-turn
+scenarios (648 kicks): all three ball materials and sizes, coordinated movement
+on/off, varied stats/formations/plans, corners and attacking positions, and
+zero/minimum/maximum power. Every turn compares the sparse AI successor against
+actual play and checks finite coordinates, grounded balls, player boundaries,
+monotonic replay timestamps, score increments and retained stats. This complements
+the targeted goal, penalty, collision-energy and cancellation regressions.
+
 Before the five-a-side tuning, the local miss/contact/wall benchmark across 3/7/11-player teams averaged
 4.33 ms per executed kick before this redesign and 3.10 ms afterward (20 and
 50 repetitions per case respectively). Predictions averaged 4.01 ms versus
