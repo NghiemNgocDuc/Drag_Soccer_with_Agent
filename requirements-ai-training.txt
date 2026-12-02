@@ -1,0 +1,4 @@
+# Optional offline GPU training only; the web app does not import PyTorch.
+# Install the CUDA-compatible PyTorch build for your cluster environment first.
+torch>=2.2
+numpy>=1.26

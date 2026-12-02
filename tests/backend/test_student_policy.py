@@ -177,7 +177,8 @@ def test_artifact_rejects_unsafe_or_incompatible_data(key, value):
 
 
 @pytest.mark.parametrize("raw", [b"pickle data", b'{"schema_version":1,"schema_version":1}',
-                               b'{"metadata":{"score":NaN}}', b"[1,2,3]", b"x" * (1024 * 1024 + 1)])
+                               b'{"metadata":{"score":NaN}}', b"[1,2,3]", b"x" * (1024 * 1024 + 1)],
+                         ids=["non-json", "duplicate-key", "nan", "wrong-type", "oversize"])
 def test_bad_artifact_files_rejected(tmp_path, raw):
     path = tmp_path / "bad.json"
     path.write_bytes(raw)

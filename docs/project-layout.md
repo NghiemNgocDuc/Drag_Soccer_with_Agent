@@ -20,6 +20,7 @@ Run the app with `python app.py` as before; Render still loads `app:app`.
 | `static/vendor/` | Vendored libraries and local fonts |
 | `tests/backend/`, `tests/frontend/` | Python and JavaScript regression suites |
 | `tools/browser/`, `tools/benchmarks/` | Browser verification and profiling |
+| `tools/training/` | Detached expert data generation, optional GPU student training and Slurm examples |
 | `docs/` | Design, gameplay, setup, analytics, and vendoring references |
 
 Templates use nine folders: `shared`, `auth`, `game`, `competition`, `workshop`,

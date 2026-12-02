@@ -203,11 +203,13 @@ def _builtin_move(model, state, is_player_a, *, allowed_players=None,
             return search.best_move
 
         scoring = {"evaluator": search.evaluator} if search.evaluator is not None else {}
-        seeds = [] if model.__name__ == 'models.expectimax' else tactical_candidates(
-            state, is_player_a, search.allowed, max_candidates=4, **scoring)
-        if model.__name__ == 'models.team_coordinated':
+        if model.__name__ == 'models.expectimax':
+            seeds = []
+        elif model.__name__ == 'models.team_coordinated':
             from models.expert_search import ordered_candidates
             seeds = ordered_candidates(state, is_player_a, search.allowed, count=4, student=True)
+        else:
+            seeds = tactical_candidates(state, is_player_a, search.allowed, max_candidates=4, **scoring)
         for move in seeds:
             result = simulate_kick(state, *move, is_player_a)
             if result[1] == ("A" if is_player_a else "B"):

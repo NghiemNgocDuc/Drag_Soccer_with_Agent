@@ -9,6 +9,11 @@ See [faster and stronger AI research](ai-speed-strength-research.md) for the
 measured physics bookkeeping optimization, current reply-search limitations,
 and a proposed offline expert/student training and evaluation workflow.
 
+The [expert/student implementation](student-ai-training.md) now supplies exact
+detached successors, complete reply tiers for Expectimax, optional learned
+candidate ordering and CPU/GPU training tools. Student weights require explicit
+operator selection; the small local smoke candidate is not enabled.
+
 Completed online soccer matches can now train a bounded outcome-value advisor.
 Updates require whole-match holdout evidence and mirrored physical validation;
 ordinary scoring reads only cached, immutable coefficients and adds no physics

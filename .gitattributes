@@ -1,0 +1,2 @@
+# Slurm runs these scripts on Linux, including after a Windows checkout.
+*.slurm text eol=lf

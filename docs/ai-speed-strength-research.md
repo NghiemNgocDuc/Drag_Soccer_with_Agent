@@ -2,6 +2,12 @@
 
 Research and initial measurements, 2026-11-24; verification completed 2026-11-26.
 
+Implementation update, 2026-12-02: the successor fixes, completed reply tiers,
+portable student runtime, offline training CLI and paired evaluation are now
+implemented. See [the implementation and runbook](student-ai-training.md).
+The research proposal below is retained as the original design rationale;
+the small integration-trained candidate failed its quality gate and is disabled.
+
 The best fit for this game is a small learned move ranker backed by a few exact
 physics predictions. Expensive search supplies training examples offline;
 the web server uses the trained ranker to spend its limited predictions on

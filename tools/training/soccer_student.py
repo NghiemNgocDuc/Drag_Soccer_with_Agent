@@ -109,9 +109,9 @@ def make_fixture(seed):
             plans[3] = {"mode": "route", "points": [{"x": .45, "y": .3}, {"x": .7, "y": .4}]}
         state["player_plans_" + side] = plans
         state["player_plan_progress_" + side] = [0] * 5
-    state["ball_type"] = rng.choice(("normal", "normal", "heavy", "light"))
+    state["ball_type"] = rng.choice(("normal", "normal", "puck", "beach"))
     state["ball_size"] = rng.choice(("normal", "small", "large"))
-    state["ball_bounciness"] = rng.choice(("normal", "low", "high"))
+    state["ball_bounciness"] = rng.choice(("normal", "normal", "high"))
     kind = seed % 5
     if kind == 1:
         x, y = 1160.0, rng.uniform(360, 510)
@@ -184,7 +184,7 @@ def generate_group(seed, positions, root_candidates, reply_candidates):
 def _worker(args):
     from tools.browser.verify_game_performance import isolated_environment
     isolated_environment()
-    os.environ.pop("AI_STUDENT_MODEL", None)
+    os.environ.pop("SOCCER_STUDENT_MODEL", None)
     result = generate_group(args.seed, args.positions_per_game, args.root_candidates, args.reply_candidates)
     print(PREFIX + json.dumps(result, allow_nan=False, separators=(",", ":")))
     return 0
@@ -277,6 +277,12 @@ def validate_group(group):
             raise ValueError("A position needs 1..32 candidates")
         ranks = set()
         for candidate in candidates:
+            move = candidate.get("move")
+            if (not isinstance(move, list) or len(move) != 3 or type(move[0]) is not int
+                    or not 0 <= move[0] < 5
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in move[1:])
+                    or not 0 <= move[1] < 360 or not 0 <= move[2] <= 100):
+                raise ValueError("Invalid candidate command")
             features = candidate.get("features")
             if (not isinstance(features, list) or len(features) != student.FEATURE_COUNT
                     or any(type(x) not in (int, float) or not math.isfinite(x) or abs(x) > 1.000001 for x in features)):

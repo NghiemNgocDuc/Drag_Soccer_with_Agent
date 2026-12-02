@@ -16,3 +16,6 @@ dist/
 # adaptive learner Q-table (runtime, not committed)
 learning_q.json
 models/learning_q.json
+
+# Offline student datasets, candidate weights and local evaluation outputs.
+artifacts/ai-student/

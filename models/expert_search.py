@@ -51,8 +51,9 @@ def rank_root_moves(state, side, max_candidates=12, reply_candidates=3,
 
     if state.get('penalty_shootout') or state.get('game_over') or state.get('match_started') is False:
         raise ValueError('Reply search requires an active regular soccer state')
-    roots = (tactical_candidates(state, side, allowed_players, max_candidates=max_candidates)
-             if candidates is None else list(candidates)[:max(1, min(32, int(max_candidates)))])
+    root_count = max(1, min(32, int(max_candidates)))
+    roots = (tactical_candidates(state, side, allowed_players, max_candidates=root_count)
+             if candidates is None else list(candidates)[:root_count])
     reply_count = max(0, min(8, int(reply_candidates)))
     records = []
     target = 'A' if side else 'B'
