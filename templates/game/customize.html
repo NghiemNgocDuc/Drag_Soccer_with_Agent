@@ -358,19 +358,10 @@ select option:disabled{color:#94a3b8}
       </div>
     </div>
     <div class="glass-card" style="margin-top:14px;padding:14px">
-      <div style="display:flex;align-items:center;gap:10px"><h3 style="margin:0">Club shop</h3><span id="shop-coins" style="margin-left:auto;background:rgba(234,179,8,.15);border:1px solid rgba(234,179,8,.3);border-radius:999px;padding:4px 10px;font-size:.78rem;font-weight:700">… coins</span></div>
-      <p class="meta" style="margin-top:6px">Earn: win +20, draw +5, goal +1 (hvai) · ranked win +30. Spend on cosmetics.</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:10px">
-        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px"><div style="font-weight:700">Galaxy Ball</div><div class="meta">80 coins</div><button class="btn btn-primary btn-sm" style="margin-top:6px" onclick="buyShop('ball_galaxy',80)">Buy</button></div>
-        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px"><div style="font-weight:700">Rainbow Ball</div><div class="meta">60 coins</div><button class="btn btn-primary btn-sm" style="margin-top:6px" onclick="buyShop('ball_rainbow',60)">Buy</button></div>
-        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px"><div style="font-weight:700">Cyber Stadium</div><div class="meta">120 coins</div><button class="btn btn-primary btn-sm" style="margin-top:6px" onclick="buyShop('stadium_cyber',120)">Buy</button></div>
-      </div>
-      <div id="shop-msg" class="meta" style="margin-top:8px"></div>
+      <h3 style="margin:0">Cosmetic unlocks</h3>
+      <p class="meta">Earn achievements to unlock special ball designs, stadium scenes, and goal effects. Coin purchases are currently unavailable.</p>
+      <a class="btn btn-secondary btn-sm" href="/achievements">View achievements and rewards</a>
     </div>
-    <script>
-    (async()=>{ try{ const r=await fetch('/api/money/balance'); const d=await r.json(); const el=document.getElementById('shop-coins'); if(el&&d.coins!=null) el.textContent=d.coins+' coins'; }catch(e){} })();
-    async function buyShop(item, price){ const el=document.getElementById('shop-msg'); el.textContent='Buying '+item+'…'; try{ const r=await fetch('/api/money/shop/buy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item})}); const d=await r.json(); if(r.ok){ el.textContent='Bought '+item+'! Coins left: '+d.coins; document.getElementById('shop-coins').textContent=d.coins+' coins'; } else { el.textContent=d.error||'Failed'; } }catch(e){ el.textContent='Error'; } }
-    </script>
     <!-- Rocket League Mutators (Private Match) -->
     <div class="glass-card" style="margin-top:14px;padding:14px">
       <h3 style="margin:0 0 8px 0">Match modifiers</h3>
@@ -844,6 +835,8 @@ function applyLocks(){
   // visible but greyed; the server still accepts the stored value unchanged.
 }
 async function saveSettings(){
+  var btn=document.getElementById('save-btn');
+  if (btn.disabled) return;
   syncFromInputs();
   // Client-side guard (server re-enforces): never submit a locked value.
   var locks=lockedSet();
@@ -859,14 +852,15 @@ async function saveSettings(){
     showFlash('"'+(bad.name||bad.key)+'" is locked — unlock it before saving.','error');
     return;
   }
-  var btn=document.getElementById('save-btn');btn.disabled=true;btn.textContent='Saving…';
+  btn.disabled=true;btn.textContent='Saving…';
+  var submitted = JSON.stringify(current);
   try{
-    var resp=await fetch('/customize/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(current)});
-    var data=await resp.json();
-    if(data.ok)showFlash('Settings saved! They will apply on the game page.','success');
-    else showFlash('Failed to save: '+(data.error||'unknown error'),'error');
-  }catch(e){showFlash('Network error while saving','error')}
-  btn.disabled=false;btn.textContent='Save All Settings';
+    await AgentSoccerRequests.json('/customize/save',{method:'POST',headers:{'Content-Type':'application/json'},body:submitted});
+    syncFromInputs();
+    showFlash(JSON.stringify(current) === submitted ? 'Settings saved! They will apply on the game page.' :
+      'Earlier settings saved. You have newer edits — save again to keep them.', 'success');
+  }catch(e){showFlash(e.message,'error')}
+  finally {btn.disabled=false;btn.textContent='Save All Settings';}
 }
 
 //  Preview Render 

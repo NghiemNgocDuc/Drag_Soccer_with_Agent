@@ -133,6 +133,9 @@
     this.unread = 0;
     this._timer = null;
     this._destroyed = false;
+    this._generation = 0;
+    this._polling = null;
+    this._sending = null;
     injectStyles();
     this._build();
     if (this.opts.scopeId || this.opts.withUid) this.start();
@@ -229,6 +232,7 @@
     this._input.className = 'chat-input';
     this._input.maxLength = MAX_LEN;
     this._input.placeholder = 'Message…';
+    this._input.setAttribute('aria-label', 'Chat message');
     this._input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); self.send(self._input.value); }
     });
@@ -275,6 +279,7 @@
 
     this._toastEl = document.createElement('div');
     this._toastEl.className = 'chat-toast';
+    this._toastEl.setAttribute('role', 'status');
     body.appendChild(this._toastEl);
 
     panel.appendChild(body);
@@ -306,6 +311,9 @@
 
   ChatPanel.prototype.stop = function () {
     if (this._timer) { clearInterval(this._timer); this._timer = null; }
+    this._generation++;
+    this._polling = null;
+    this._sending = null;
   };
 
   ChatPanel.prototype.destroy = function () {
@@ -331,9 +339,10 @@
     if (this._el.classList.contains('collapsed')) this.toggle();
   };
 
-  ChatPanel.prototype.setConversation = function (scopeId, name) {
+  ChatPanel.prototype.setConversation = function (scopeId, name, recipient) {
+    this.stop();
     this.opts.scopeId = scopeId;
-    this.opts.withUid = null;
+    this.opts.withUid = recipient || null;
     this._titleEl.textContent = name || this.opts.name;
     this.after = -1;
     this.unread = 0;
@@ -346,6 +355,7 @@
   };
 
   ChatPanel.prototype.setRecipient = function (uid, name) {
+    this.stop();
     this.opts.withUid = uid;
     this.opts.scopeId = null;
     this._titleEl.textContent = name || this.opts.name;
@@ -375,25 +385,29 @@
 
   ChatPanel.prototype.poll = function () {
     var self = this;
-    if (this._destroyed) return;
+    if (this._destroyed || this._polling || (!this.opts.scopeId && !this.opts.withUid)) return;
+    var generation = this._generation;
+    var token = this._polling = {};
     var p = new URLSearchParams({ scope: this.opts.scope, limit: '60' });
     if (this.opts.scopeId) p.set('scope_id', this.opts.scopeId);
     else if (this.opts.withUid) p.set('with', this.opts.withUid);
     p.set('after', String(this.after));
     if (this.opts.scope === 'dm' && !this._el.classList.contains('collapsed')) p.set('mark_read', '1');
-    fetch('/chat/messages?' + p.toString())
-      .then(function (resp) { return resp.json().then(function (d) { return { ok: resp.ok, d: d }; }); })
-      .then(function (r) {
-        if (self._destroyed) return;
-        if (!r.ok) return;
-        var d = r.d;
+    AgentSoccerRequests.json('/chat/messages?' + p.toString())
+      .then(function (d) {
+        if (self._destroyed || generation !== self._generation) return;
+        self._hintEl.style.display = 'none';
         if (d.me) self.me = d.me;
         if (d.scope_id) self.opts.scopeId = d.scope_id;
         (d.messages || []).forEach(function (m) { self._append(m); });
         var na = parseInt(d.next_after, 10);
         if (!isNaN(na)) self.after = na;
       })
-      .catch(function () { /* network blip — retry next tick */ });
+      .catch(function (error) {
+        if (self._destroyed || generation !== self._generation) return;
+        self._hintEl.style.display = 'block';
+        self._hintEl.textContent = error.message + ' Chat will reconnect automatically.';
+      }).finally(function () { if (self._polling === token) self._polling = null; });
   };
 
   ChatPanel.prototype._append = function (m) {
@@ -467,6 +481,7 @@
 
   ChatPanel.prototype.send = function (body) {
     var self = this;
+    if (this._destroyed || this._sending) return;
     body = (body || '').trim();
     if (!body) return;
     if (body.length > MAX_LEN) {
@@ -477,34 +492,32 @@
     if (this.opts.scope === 'dm') payload.to_uid = this.opts.withUid;
     else payload.scope_id = this.opts.scopeId;
     if (!payload.scope_id && !payload.to_uid) return;
-    fetch('/chat/send', {
+    var generation = this._generation;
+    var token = this._sending = {};
+    var draft = this._input.value;
+    this._sendBtn.disabled = true;
+    AgentSoccerRequests.json('/chat/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     })
-      .then(function (resp) { return resp.json().then(function (d) { return { ok: resp.ok, d: d }; }); })
-      .then(function (r) {
-        if (self._destroyed) return;
-        if (!r.ok) {
-          var d = r.d || {};
-          self._toast(d.error || 'Could not send message');
-          if (d.retry_after) {
-            setTimeout(function () { self.poll(); }, d.retry_after * 1000);
+      .then(function (d) {
+        if (self._destroyed || generation !== self._generation) return;
+        if (d.message) {
+          if (d.message.scope_id) {
+            self.opts.scopeId = d.message.scope_id;
           }
-          return;
+          if (d.message.sender_id) self.me = d.message.sender_id;
+          self._append(d.message);
         }
-        if (r.d.message) {
-          if (r.d.message.scope_id) {
-            self.opts.scopeId = r.d.message.scope_id;
-            self.opts.withUid = null;
-          }
-          if (r.d.message.sender_id) self.me = r.d.message.sender_id;
-          self._append(r.d.message);
-        }
-        self._input.value = '';
+        if (self._input.value === draft && draft.trim() === body) self._input.value = '';
         self._input.focus();
       })
-      .catch(function () { self._toast('Could not send message'); });
+      .catch(function (error) {
+        if (!self._destroyed && generation === self._generation) self._toast(error.message);
+      }).finally(function () {
+        if (self._sending === token) { self._sending = null; self._sendBtn.disabled = false; }
+      });
   };
 
   ChatPanel.prototype._report = function (m) {

@@ -88,4 +88,5 @@ def test_clan_pages_render():
         r=c.post("/api/clans", json={"name":"PageClan","join_type":"open"})
         cid=r.get_json()["clan"]["id"]
         r=c.get(f"/clans/{cid}")
-        assert r.status_code==200 and b"LEADER" in r.data
+        assert r.status_code == 200 and b'id="leader-controls"' in r.data
+        assert b'/static/js/ui/clans.js' in r.data

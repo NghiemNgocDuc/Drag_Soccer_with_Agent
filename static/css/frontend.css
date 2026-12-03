@@ -210,3 +210,14 @@ body.as-app.as-hub .as-build-grid div+div { border-left:1px solid var(--as-line)
 body.as-app.as-hub .as-build-grid b { font-size:1.75rem; }
 body.as-app.as-hub .hub-build .hint { font-size:.875rem; }
 @media(max-width:420px) { body.as-app.as-hub .as-build-grid div { padding:14px 6px; font-size:.8125rem; } }
+
+.as-action-status {
+  padding:12px 16px;
+  margin:12px 0 20px;
+  border:1px solid var(--as-line);
+  border-radius:8px;
+  background:var(--as-tint);
+  color:var(--as-ink);
+  overflow-wrap:anywhere;
+}
+.as-action-status[hidden] { display:none; }

@@ -2062,8 +2062,10 @@ def api_remove_photo():
     from db.profile_photos import remove_avatar
     from db.profiles import set_avatar_url
     user_id = uid()
-    remove_avatar(user_id)
-    set_avatar_url(user_id, None)
+    if not remove_avatar(user_id):
+        return jsonify({"error": "Could not remove the photo from storage. Please try again."}), 503
+    if not set_avatar_url(user_id, None):
+        return jsonify({"error": "Photo removed from storage, but updating your profile failed. Please retry removal."}), 502
     return jsonify({"ok": True, "avatar_url": None})
 
 
@@ -3875,16 +3877,9 @@ def money_balance():
 @app.route("/api/money/shop/buy", methods=["POST"])
 @login_required
 def money_shop_buy():
-    from db.money import spend_coins, shop_price
-    data = request.get_json(silent=True) or {}
-    item = (data.get("item") or "").strip()
-    price = shop_price(item)
-    if price is None:
-        return jsonify({"error": "Unknown item"}), 404
-    ok, cur = spend_coins(uid(), price, item)
-    if not ok:
-        return jsonify({"error": f"Need {price} coins, you have {cur}"}), 400
-    return jsonify({"ok": True, "coins": cur, "item": item})
+    # The legacy shop deducted coins without recording an entitlement. Reject
+    # purchases until persistent ownership and an atomic debit/grant exist.
+    return jsonify({"error": "Coin purchases are unavailable. Unlock cosmetics through achievements."}), 409
 
 
 @app.route("/api/learning/reset", methods=["POST"])

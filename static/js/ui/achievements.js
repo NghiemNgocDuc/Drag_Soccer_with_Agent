@@ -22,6 +22,9 @@
       '.ach-toast .ach-unlock b{font-weight:700}',
       '@keyframes ach-pop{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}',
       '@keyframes ach-fade{to{opacity:0;transform:translateY(6px)}}',
+      '.ach-toast{text-decoration:none}.ach-toast:focus-visible{outline:3px solid #2459d3;outline-offset:3px}',
+      '@media(prefers-reduced-motion:reduce){.ach-toast{animation:none!important}}',
+      '.as-motion-paused .ach-toast{animation:none!important}',
     ].join('');
     document.head.appendChild(style);
   }
@@ -32,9 +35,11 @@
     if (!wrap) {
       wrap = document.createElement('div');
       wrap.id = 'ach-toasts';
+      wrap.setAttribute('aria-live', 'polite');
       document.body.appendChild(wrap);
     }
-    var el = document.createElement('div');
+    var el = document.createElement('a');
+    el.href = '/achievements';
     el.className = 'ach-toast';
     el.title = 'Achievement unlocked — view all on /achievements';
     var unlockLine = '';
@@ -43,17 +48,18 @@
         ach.unlock.map(function (u) { return '<b>' + esc(u) + '</b>'; }).join(', ') + '</div>';
     }
     el.innerHTML =
-      '<span class="ach-emoji">' + (ach.emoji || '') + '</span>' +
+      '<span class="ach-emoji" aria-hidden="true">' + esc(ach.emoji || '') + '</span>' +
       '<span><div class="ach-name">' + esc(ach.name) + '</div>' +
       '<div class="ach-sub">' + esc(ach.description || 'Achievement unlocked') + '</div>' +
       unlockLine + '</span>';
-    el.addEventListener('click', function () { location.href = '/achievements'; });
     wrap.appendChild(el);
     while (wrap.children.length > 5) wrap.removeChild(wrap.firstChild);
-    setTimeout(function () {
+    function dismiss() {
+      if (el.contains(document.activeElement) || el.matches(':hover')) { setTimeout(dismiss, 1000); return; }
       el.style.animation = 'ach-fade .3s ease-in forwards';
       setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
-    }, 5200);
+    }
+    setTimeout(dismiss, 5200);
   }
 
   function esc(s) {

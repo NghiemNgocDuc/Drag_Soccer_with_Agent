@@ -14,6 +14,7 @@
 {{ app_nav('compete') }}
 <main class="as-main" id="as-content">
 {{ page_header('The competition', 'Tournaments', 'Build a bracket, bring your best agents, and play for the final.') }}
+<p class="as-action-status" id="tournament-status" role="status" aria-live="polite" hidden></p>
 <div class="cp-header-actions"><button type="button" class="btn btn-primary" onclick="createTournament()">{{ icon('plus') }} New tournament</button><a class="btn btn-secondary" href="/hub/compete">Competition overview</a></div>
 <div class="cp-section-head"><div><h2>Your tournament field</h2><p class="cp-muted">{{ tournaments|length }} tournament{{ 's' if tournaments|length != 1 else '' }} / Friends and AI models welcome</p></div></div>
 {% if tournaments %}
@@ -32,18 +33,24 @@
 {% endif %}
 </main>
 <script>
-function createTournament() {
-  const name = prompt("Enter tournament name:");
+let creatingTournament = false;
+async function createTournament() {
+  if (creatingTournament) return;
+  const name = (prompt("Enter tournament name:") || '').trim();
   if(!name) return;
-  fetch('/tournaments/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: name })
-  }).then(res => res.json()).then(data => {
+  const buttons = [...document.querySelectorAll('button[onclick="createTournament()"]')];
+  const status = document.getElementById('tournament-status');
+  creatingTournament = true; buttons.forEach(btn => btn.disabled = true);
+  status.hidden = false; status.textContent = 'Creating tournament…';
+  try {
+    const data = await AgentSoccerRequests.json('/tournaments/create', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})
+    });
     if(window.AW) AW.handle(data);
-    if(data.ok) window.location.href = '/tournaments/' + data.tournament.id;
-    else alert(data.error || 'Failed to create');
-  });
+    if (!data.tournament?.id) throw new Error('Could not confirm creation. Refresh your tournament list.');
+    window.location.href = '/tournaments/' + encodeURIComponent(data.tournament.id);
+  } catch (error) {status.textContent = error.message;}
+  finally {creatingTournament = false; buttons.forEach(btn => btn.disabled = false);}
 }
 </script>
 <script src="/static/js/ui/achievements.js"></script>

@@ -14,6 +14,7 @@
 {{ app_nav('compete') }}
 <main class="as-main" id="as-content">
 {{ page_header('Seasonal competition', 'Ranked standings', 'Human opponents. Every result counts. See who is leading the season.', '/play3d', 'Play ranked') }}
+<p id="ranked-status" class="as-action-status" role="status" aria-live="polite" hidden></p>
 <div class="tab-bar"><a class="tab active" href="/leaderboard/ranked" aria-current="page">Ranked ELO</a><a class="tab" href="/leaderboard">Players &amp; AI models {{ icon('arrow-right') }}</a></div>
 <div class="cp-banner placement-note"><p><strong>{{ placement_games }} matches to place.</strong> Your provisional rating stays private until placements are complete. Start ranked play from the game page.</p><a class="btn btn-secondary btn-sm" href="/play3d">Find a match</a></div>
 <div class="season-bar"><span class="tag">Season {{ current_season.number }}</span><span class="ends" id="season-ends"></span><div class="cp-field"><label for="season-select">View season</label><select id="season-select" onchange="switchSeason()"><option value="current">Season {{ current_season.number }} (current)</option>{% for s in seasons %}{% if s.number != current_season.number %}<option value="{{ s.number }}">Season {{ s.number }}{% if s.status == 'completed' %} (ended){% endif %}</option>{% endif %}{% endfor %}<option value="all">All-time (no reset)</option></select></div></div>
@@ -23,12 +24,15 @@
 <script src="/static/js/ui/feedback.js"></script>
 <script>
 let offset = 0;
+let rankedRequest = null;
+let rankedGeneration = 0;
 const limit = 20;
 const YOU = {{ username | tojson }};
 
 function rowHTML(e) {
-  const avatar = e.avatar_url ? '<img class="lb-avatar" src="' + e.avatar_url + '" alt="">' : '';
   const you = e.username === YOU ? '<span class="you-badge">You</span>' : '';
+  e = Object.fromEntries(Object.entries(e).map(([key, value]) => [key, escapeHTML(value)]));
+  const avatar = e.avatar_url ? '<img class="lb-avatar" src="' + e.avatar_url + '" alt="">' : '';
   return '<tr>' +
     '<td class="rank rank-' + e.rank + '">' + e.rank + '</td>' +
     '<td class="username-cell">' + avatar + e.username + you + '</td>' +
@@ -39,6 +43,10 @@ function rowHTML(e) {
     '<td class="win-rate">' + e.win_rate + '%</td>' +
     '<td class="peak">' + e.peak_rating + '</td>' +
     '</tr>';
+}
+
+function escapeHTML(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 }
 
 function fmtCountdown(endsAt) {
@@ -62,39 +70,54 @@ function renderSeasonHud(data) {
   // Countdown in the season bar (only meaningful while viewing the live season)
   var el = document.getElementById('season-ends');
   if (el) {
-    var viewingNow = data.viewing !== 'all' && String(data.viewing) === String(data.season.number);
+    var viewingNow = data.season && data.viewing !== 'all' && String(data.viewing) === String(data.season.number);
     el.textContent = viewingNow && data.season ? fmtCountdown(data.season.ends_at) : '';
   }
   // Past-season banner
   const banner = document.getElementById('past-banner');
   if (banner) {
-    const past = data.viewing !== 'all' && data.viewing !== data.season.number;
+    const past = data.season && data.viewing !== 'all' && String(data.viewing) !== String(data.season.number);
     banner.style.display = past ? 'flex' : 'none';
     if (past) banner.textContent = 'Season ' + data.viewing + ' ended — these are its archived final standings. Season rewards were granted from this snapshot.';
   }
 }
 
 async function loadRanked(reset) {
-  const resp = await fetch('/api/leaderboard/ranked?season=' +
-    encodeURIComponent(currentSeasonParam()) + '&limit=' + limit + '&offset=' + offset);
-  if (!resp.ok) return;
-  const data = await resp.json();
-  document.getElementById('ranked-spinner').style.display = 'none';
-  renderSeasonHud(data);
-  const tbody = document.getElementById('ranked-tbody');
-  if (reset) tbody.innerHTML = '';
-  if (data.entries.length === 0 && offset === 0) {
-    document.getElementById('ranked-empty').style.display = 'block';
-  } else {
-    document.getElementById('ranked-empty').style.display = 'none';
-  }
-  data.entries.forEach(e => { tbody.insertAdjacentHTML('beforeend', rowHTML(e)); });
-  offset += data.entries.length;
+  if (rankedRequest) return;
+  const generation = rankedGeneration;
+  const controller = new AbortController(); rankedRequest = controller;
   const more = document.getElementById('ranked-more');
-  more.style.display = offset < data.total ? 'block' : 'none';
+  const status = document.getElementById('ranked-status');
+  const spinner = document.getElementById('ranked-spinner');
+  more.disabled = true; status.hidden = true; spinner.style.display = 'block';
+  try {
+    const data = await AgentSoccerRequests.json('/api/leaderboard/ranked?season=' +
+      encodeURIComponent(currentSeasonParam()) + '&limit=' + limit + '&offset=' + offset,
+      {signal: controller.signal});
+    if (generation !== rankedGeneration) return;
+    if (!Array.isArray(data.entries) || !Number.isFinite(data.total)) throw new Error('Standings are unavailable. Try again.');
+    renderSeasonHud(data);
+    const tbody = document.getElementById('ranked-tbody');
+    if (reset) tbody.replaceChildren();
+    document.getElementById('ranked-empty').style.display = !data.entries.length && !offset ? 'block' : 'none';
+    data.entries.forEach(e => tbody.insertAdjacentHTML('beforeend', rowHTML(e)));
+    offset += data.entries.length;
+    more.textContent = 'Load more players';
+    more.style.display = offset < data.total && data.entries.length ? 'block' : 'none';
+  } catch (error) {
+    if (generation !== rankedGeneration) return;
+    status.hidden = false; status.textContent = error.message;
+    more.textContent = 'Retry loading standings'; more.style.display = 'block';
+  } finally {
+    if (generation === rankedGeneration) {
+      rankedRequest = null; more.disabled = false; spinner.style.display = 'none';
+    }
+  }
 }
 
 function switchSeason() {
+  rankedGeneration++;
+  rankedRequest?.abort(); rankedRequest = null;
   offset = 0;
   document.getElementById('ranked-tbody').innerHTML = '';
   document.getElementById('ranked-empty').style.display = 'none';

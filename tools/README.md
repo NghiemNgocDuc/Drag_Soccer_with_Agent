@@ -11,6 +11,8 @@ For the currently served Canvas 2D game, use:
 
 ```powershell
 python tools/browser/verify_frontend.py
+python tools/browser/verify_side_features.py
+python tools/browser/verify_social_features.py
 python tools/browser/verify_2d.py
 python tools/browser/verify_match_setup.py
 python tools/browser/verify_model_picker.py

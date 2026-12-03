@@ -22,6 +22,7 @@
 <script>
 (function () {
   'use strict';
+  function escapeText(value){const el=document.createElement('span');el.textContent=String(value??'');return el.innerHTML;}
   var theme = getComputedStyle(document.body);
   Chart.defaults.color = theme.getPropertyValue('--as-muted').trim() || '#52627a';
   Chart.defaults.font.family = "'Be Vietnam Pro', sans-serif";
@@ -158,21 +159,19 @@
     card.innerHTML =
       '<div class="card-h"><h2>AI agent comparison</h2><span class="tag">Built-in agents</span></div>' +
       '<div class="matrix-panel">' +
-      '<span class="status-chip status-' + st + '">' + stTxt + '</span>' +
+      '<span class="status-chip status-' + st + '">' + escapeText(stTxt) + '</span>' +
       '<button class="btn btn-secondary btn-sm" id="btn-recompute">Recompute matrix</button>' +
       '</div>' +
       '<div id="AgentsBody"></div>';
     host.appendChild(card);
 
     var body = document.getElementById('AgentsBody');
-    document.getElementById('btn-recompute').addEventListener('click', function () {
-      fetch('/api/analytics/matrix/recompute', { method: 'POST' })
-        .then(function (r) { return r.json(); })
-        .then(function (j) {
-          if (j.error) { window.alert(j.error); return; }
-          setStatus('running');
-          pollMatrix();
-        });
+    const recompute=document.getElementById('btn-recompute');
+    recompute.addEventListener('click', async function () {
+      if(recompute.disabled)return;
+      recompute.disabled=true;
+      try {await AgentSoccerRequests.json('/api/analytics/matrix/recompute',{method:'POST'});setStatus('running');pollMatrix();}
+      catch(error){setStatus('failed');document.querySelector('.matrix-panel .status-chip').textContent=error.message;recompute.disabled=false;}
     });
     function setStatus(s, detail) {
       var chip = document.querySelector('.matrix-panel .status-chip');
@@ -182,12 +181,13 @@
       chip.textContent = map[s] || s;
     }
     function pollMatrix() {
-      fetch('/api/analytics').then(function (r) { return r.json(); }).then(function (j) {
-        var agents = j.agents || {};
-        var st = agents.status || 'not_computed';
-        if (st === 'running') { setTimeout(pollMatrix, 8000); return; }
-        if (st === 'done' && agents.analysis) { renderAgents(agents); return; }
-      });
+      AgentSoccerRequests.json('/api/analytics').then(function (j) {
+        var agents=j.agents||{}, state=agents.status||'not_computed';
+        setStatus(state);
+        if(state==='running'){setTimeout(pollMatrix,8000);return;}
+        recompute.disabled=false;
+        if(state==='done'&&agents.analysis)renderAgents(agents);
+      }).catch(function(error){recompute.disabled=false;setStatus('failed');document.querySelector('.matrix-panel .status-chip').textContent=error.message;});
     }
     function renderAgents(agents) {
       body.innerHTML = '';
@@ -231,12 +231,12 @@
       if (agents.customs && agents.customs.length) {
         var cTxt = '<p class="note" style="margin-top:12px"><b>User-submitted models vs built-in baseline.</b> Each row is one submitted model; the bar is its win rate versus a built-in opponent, and the grey range is what the 6 other built-ins score against that same opponent (built-in-vs-built-in distribution).</p>';
         agents.customs.forEach(function (c) {
-          cTxt += '<div class="note"><b>' + c.model_name + '</b> (score ' + c.score + '%)';
+          cTxt += '<div class="note"><b>' + escapeText(c.model_name) + '</b> (score ' + c.score + '%)';
           c.rows.forEach(function (r) {
             var pctW = Math.max(0, Math.min(100, r.model_win_rate));
             var lo = Math.max(0, Math.min(100, (r.builtins_range ? r.builtins_range[0] : 0)));
             var hi = Math.min(100, (r.builtins_range ? r.builtins_range[1] : 100));
-            cTxt += '<div class="pair-row"><span>' + r.opponent + '</span>' +
+            cTxt += '<div class="pair-row"><span>' + escapeText(r.opponent) + '</span>' +
               '<span class="pair-track"><span class="pair-fill" style="width:' + pctW + '%"></span></span>' +
               '<span class="v">' + r.model_win_rate + '%</span></div>' +
               '<div class="note" style="margin:-2px 0 8px 138px;font-size:.72rem">built-ins range ' + r.builtins_range[0] + '–' + r.builtins_range[1] + '% · mean ' + r.builtins_mean + '%</div>';
@@ -249,6 +249,7 @@
       }
     }
     if (st === 'done' && a.analysis) renderAgents(a);
+    if(st==='running'){recompute.disabled=true;pollMatrix();}
   }
 
   /*  Rating progression card  */
@@ -467,12 +468,11 @@
     dynamicsCard(j.dynamics || {}, root);
     methods();
   }
-  fetch('/api/analytics')
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  AgentSoccerRequests.json('/api/analytics')
     .then(render)
     .catch(function (err) {
       document.getElementById('dash-root').innerHTML =
-        '<div style="grid-column:1/-1" class="empty"><div class="ico"></div><div><b>Could not load analytics.</b><br>' + String(err) + '</div></div>';
+        '<div style="grid-column:1/-1" class="empty"><div class="ico"></div><div><b>Could not load analytics.</b><br>' + escapeText(err.message) + '</div></div>';
     });
 })();
 </script>

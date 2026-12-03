@@ -248,6 +248,7 @@
   }
 
   //  Check flow 
+  var checkGeneration=0;
   function runCheck() {
     if (!lessonId) return;
     var m = meta(lessonId);
@@ -257,17 +258,20 @@
     }
     checkBtn.disabled = true;
     stopPoll();
+    const generation=checkGeneration;
+    checkBtn.disabled=true;
     var body = { lesson_id: lessonId, code: editor.getValue() };
     var sel = document.querySelector('input[name="tut-target"]:not(:disabled):checked');
     if (sel) body.target = sel.value;
 
-    fetch('/api/tutorial/check', {
+    AgentSoccerRequests.json('/api/tutorial/check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (d) { return {ok:true,d}; })
       .then(function (res) {
+        if(generation!==checkGeneration)return;
         if (!res.ok) { setStatus(res.d.error || 'Check could not start.', 'fail'); checkBtn.disabled = false; return; }
         if (res.d.status === 'done') {
           handleDone(res.d);
@@ -278,15 +282,16 @@
         }
         if (window.AW && res.d.achievements) AW.handle(res.d.achievements);
       })
-      .catch(function () { setStatus('Network error — try again.', 'fail'); checkBtn.disabled = false; });
+      .catch(function () { if(generation!==checkGeneration)return;setStatus('Network error — try again.', 'fail'); checkBtn.disabled = false; });
   }
 
   function pollStatus(id) {
+    const generation=checkGeneration;
     if (pollTimer) clearTimeout(pollTimer);
     pollTimer = setTimeout(function () {
-      fetch('/api/tutorial/check-status?lesson_id=' + id)
-        .then(function (r) { return r.json(); })
+      AgentSoccerRequests.json('/api/tutorial/check-status?lesson_id=' + id)
         .then(function (d) {
+          if(generation!==checkGeneration)return;
           if (d.status === 'running') {
             setStatus('Running matches… ' + (d.done || 0) + ' / ' + (d.total || 1), 'run');
             pollStatus(id);
@@ -302,11 +307,13 @@
           }
           if (window.AW && d.achievements) AW.handle(d.achievements);
         })
-        .catch(function () { setStatus('Status poll failed — retrying…', 'run'); pollStatus(id); });
+        .catch(function () { if(generation!==checkGeneration)return;setStatus('Status poll failed — retrying…', 'run'); pollStatus(id); });
     }, 2000);
   }
 
   function stopPoll() {
+    ++checkGeneration;
+    checkBtn.disabled=false;
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     document.getElementById('stop-btn').style.display = 'none';
   }

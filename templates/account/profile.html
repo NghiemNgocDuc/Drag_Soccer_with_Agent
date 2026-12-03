@@ -276,7 +276,7 @@
       </div>
       <div>
         <div class="settings-row" style="gap:10px">
-          <label class="btn btn-ghost" for="photo-input" style="cursor:pointer;margin:0">Choose Photo</label>
+          <button type="button" class="btn btn-ghost" id="photo-choose-btn">Choose photo</button>
           <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" style="display:none">
           <button type="button" class="btn btn-primary" id="photo-upload-btn">Upload</button>
           <button type="button" class="btn btn-danger" id="photo-remove-btn">Remove Photo</button>
@@ -314,12 +314,16 @@
 </div>
 </main>
 <script>
-const AVATAR_URL = {{ avatar_url | tojson }};
+let AVATAR_URL = {{ avatar_url | tojson }};
 const avatarChar = {{ username[0] | upper | tojson }};
 let pendingPhoto = null;
 let hasPhoto = !!AVATAR_URL;
+let photoBusy = false;
+let photoReadVersion = 0;
 
 const photoInput    = document.getElementById('photo-input');
+const chooseBtn     = document.getElementById('photo-choose-btn');
+chooseBtn.addEventListener('click', () => photoInput.click());
 const photoPreview  = document.getElementById('photo-preview');
 const uploadBtn     = document.getElementById('photo-upload-btn');
 const removeBtn     = document.getElementById('photo-remove-btn');
@@ -357,6 +361,8 @@ function renderHeroAvatar(url) {
 }
 
 photoInput.addEventListener('change', () => {
+  const version = ++photoReadVersion;
+  pendingPhoto = null;
   const f = photoInput.files && photoInput.files[0];
   photoStatus.className = 'form-status';
   if (!f) { pendingPhoto = null; renderPreview(AVATAR_URL); return; }
@@ -376,21 +382,31 @@ photoInput.addEventListener('change', () => {
     return;
   }
   const reader = new FileReader();
-  reader.onload = () => { pendingPhoto = reader.result; renderPreview(pendingPhoto); };
+  reader.onload = () => {
+    if (version !== photoReadVersion) return;
+    pendingPhoto = reader.result; renderPreview(pendingPhoto);
+  };
+  reader.onerror = () => {
+    if (version !== photoReadVersion) return;
+    showStatus(photoStatus, 'Could not read this image. Choose another photo.', false);
+    renderPreview(AVATAR_URL);
+  };
   reader.readAsDataURL(f);
 });
 
 uploadBtn.addEventListener('click', async () => {
+  if (photoBusy) return;
   if (!pendingPhoto) { showStatus(photoStatus, 'Choose a photo first.', false); return; }
-  uploadBtn.disabled = true;
+  photoBusy = true;
+  chooseBtn.disabled = uploadBtn.disabled = removeBtn.disabled = photoInput.disabled = true;
   showStatus(photoStatus, 'Uploading…', true);
   try {
     const blob = await (await fetch(pendingPhoto)).blob();
     const fd = new FormData();
     fd.append('photo', blob, 'photo.' + (blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg'));
-    const r = await fetch('/api/profile/photo', { method: 'POST', body: fd });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) {
+    const data = await AgentSoccerRequests.json('/api/profile/photo', {method:'POST', body:fd});
+    if (data.avatar_url) {
+      AVATAR_URL = data.avatar_url;
       showStatus(photoStatus, 'Photo updated.', true);
       renderHeroAvatar(data.avatar_url);
       renderPreview(data.avatar_url);
@@ -401,21 +417,24 @@ uploadBtn.addEventListener('click', async () => {
       showStatus(photoStatus, data.error || 'Upload failed. Try again.', false);
     }
   } catch (e) {
-    showStatus(photoStatus, 'Network error — upload failed. Try again.', false);
+    showStatus(photoStatus, e.message || 'Upload failed. Try again.', false);
   } finally {
-    uploadBtn.disabled = false;
+    photoBusy = false;
+    chooseBtn.disabled = uploadBtn.disabled = removeBtn.disabled = photoInput.disabled = false;
   }
 });
 
 removeBtn.addEventListener('click', async () => {
+  if (photoBusy) return;
   if (!hasPhoto && !pendingPhoto) { showStatus(photoStatus, 'No photo to remove.', false); return; }
   if (!confirm('Remove your profile photo?')) return;
-  removeBtn.disabled = true;
+  photoBusy = true; photoReadVersion++;
+  chooseBtn.disabled = uploadBtn.disabled = removeBtn.disabled = photoInput.disabled = true;
   showStatus(photoStatus, 'Removing…', true);
   try {
-    const r = await fetch('/api/profile/photo', { method: 'DELETE' });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) {
+    const data = await AgentSoccerRequests.json('/api/profile/photo', {method:'DELETE'});
+    if (data.ok) {
+      AVATAR_URL = null;
       showStatus(photoStatus, 'Photo removed.', true);
       renderHeroAvatar(null);
       renderPreview(null);
@@ -426,9 +445,10 @@ removeBtn.addEventListener('click', async () => {
       showStatus(photoStatus, data.error || 'Could not remove photo. Try again.', false);
     }
   } catch (e) {
-    showStatus(photoStatus, 'Network error — could not remove photo.', false);
+    showStatus(photoStatus, e.message || 'Could not remove photo.', false);
   } finally {
-    removeBtn.disabled = false;
+    photoBusy = false;
+    chooseBtn.disabled = uploadBtn.disabled = removeBtn.disabled = photoInput.disabled = false;
   }
 });
 

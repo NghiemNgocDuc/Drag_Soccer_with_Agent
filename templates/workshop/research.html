@@ -75,6 +75,13 @@
 let detailReturnFocus = null;
 let savedPapers = [];
 let currentSearchResults = [];
+let searchVersion=0, detailVersion=0, libraryVersion=0, currentDetail=null;
+const paperWrites=new Set();
+const request=AgentSoccerRequests.json;
+const post=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+function safeURL(value){try{const url=new URL(value);return /^https?:$/.test(url.protocol)?escHtml(url.href):'#';}catch{return '#';}}
+function arg(value){return escHtml(JSON.stringify(String(value||'')));}
+
 
 function flash(msg, type) {
   const el = document.getElementById('flash-msg');
@@ -100,15 +107,17 @@ function quickSearch(q) {
 async function searchPapers() {
   const q = document.getElementById('search-input').value.trim();
   if (!q || q.length < 2) { flash('Enter at least 2 characters', 'error'); return; }
+  const version=++searchVersion;
   const section = document.getElementById('results-section');
   section.innerHTML = '<div class="spinner"></div>';
   try {
-    const r = await fetch('/api/research/search?q=' + encodeURIComponent(q) + '&limit=15');
-    const d = await r.json();
-    if (d.error) { section.innerHTML = '<div class="empty-state"><strong>Error</strong><p>' + d.error + '</p></div>'; return; }
+    const d = await request('/api/research/search?q=' + encodeURIComponent(q) + '&limit=15');
+    if(version!==searchVersion)return;
+    if (d.error) { section.innerHTML = '<div class="empty-state"><strong>Error</strong><p>' + escHtml(d.error) + '</p></div>'; return; }
     currentSearchResults = d.results || [];
-    renderResults(d.results);
+    renderResults(currentSearchResults);
   } catch (e) {
+    if(version!==searchVersion)return;
     section.innerHTML = '<div class="empty-state"><strong>Search failed</strong><p>Check your connection and try again</p></div>';
   }
 }
@@ -135,25 +144,25 @@ function paperCard(p, isSaved) {
   const abstract = (p.abstract || '').length > 300 ? (p.abstract || '').slice(0, 300) + '...' : (p.abstract || '');
   const pid = p.paperId || '';
   return `<div class="paper-card">
-    <button type="button" class="paper-title" onclick="openDetail('${pid}')">${escHtml(p.title || 'Untitled')}</button>
+    <button type="button" class="paper-title" onclick="openDetail(${arg(pid)})">${escHtml(p.title || 'Untitled')}</button>
     <div class="paper-authors">${escHtml(authors)}${hasMore ? ', …' : ''}</div>
     <div class="paper-meta">
       ${p.venue ? `<span class="paper-venue">${escHtml(p.venue)}</span>` : ''}
-      ${p.year ? `<span class="paper-year">${p.year}</span>` : ''}
-      ${cites > 0 ? `<span class="paper-cites ${citesCls}">${cites} citations</span>` : ''}
+      ${p.year ? `<span class="paper-year">${escHtml(p.year)}</span>` : ''}
+      ${cites > 0 ? `<span class="paper-cites ${citesCls}">${escHtml(cites)} citations</span>` : ''}
       ${isSaved ? '<span class="saved-badge"> Saved</span>' : ''}
     </div>
-    ${abstract ? `<div class="paper-abstract" id="abs-${pid}">${escHtml(abstract)}</div>` : ''}
+    ${abstract ? `<div class="paper-abstract" id="abs-${escHtml(pid)}">${escHtml(abstract)}</div>` : ''}
     <div class="paper-actions">
-      <button class="btn btn-ghost btn-xs" onclick="toggleAbstract('${pid}')">Abstract</button>
-      ${p.url ? `<a class="btn btn-ghost btn-xs" href="${p.url}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}
-      <button class="btn btn-xs ${isSaved ? 'btn-danger' : 'btn-success'}" onclick="toggleSave('${pid}')">${isSaved ? 'Remove' : 'Save'}</button>
+      <button class="btn btn-ghost btn-xs" onclick="toggleAbstract(${arg(pid)})">Abstract</button>
+      ${p.url ? `<a class="btn btn-ghost btn-xs" href="${safeURL(p.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}
+      <button class="btn btn-xs ${isSaved ? 'btn-danger' : 'btn-success'}" onclick="toggleSave(${arg(pid)})">${isSaved ? 'Remove' : 'Save'}</button>
     </div>
-    <div class="paper-id">ID: ${pid}</div>
+    <div class="paper-id">ID: ${escHtml(pid)}</div>
   </div>`;
 }
 
-function escHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function escHtml(s) { return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 function toggleAbstract(pid) {
   const el = document.getElementById('abs-' + pid);
@@ -161,23 +170,27 @@ function toggleAbstract(pid) {
 }
 
 async function toggleSave(paperId) {
-  const isSaved = savedPapers.some(p => p.paper_id === paperId);
-  if (isSaved) {
-    const r = await fetch('/api/research/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paper_id: paperId}) });
-    const d = await r.json();
-    if (d.ok) { flash('Removed from library', 'success'); loadLibrary(); searchPapers(); }
-    else flash('Failed to remove', 'error');
-  } else {
-    const paper = currentSearchResults.find(p => p.paperId === paperId);
-    if (!paper) return;
-    const r = await fetch('/api/research/save', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paper: paper}) });
-    const d = await r.json();
-    if (d.ok) { flash('Saved to library!', 'success'); loadLibrary(); renderResults(currentSearchResults); }
-    else flash('Failed to save', 'error');
-  }
+  if(paperWrites.has(paperId))return;
+  paperWrites.add(paperId);
+  try {
+    const isSaved=savedPapers.some(p=>p.paper_id===paperId);
+    const paper=currentDetail?.paperId===paperId?currentDetail:currentSearchResults.find(p=>p.paperId===paperId);
+    if(!isSaved&&!paper)throw new Error('Open the paper details before saving.');
+    await request('/api/research/'+(isSaved?'delete':'save'),post(isSaved?{paper_id:paperId}:{paper}));
+    if(isSaved)savedPapers=savedPapers.filter(p=>p.paper_id!==paperId);
+    else savedPapers.push({...paper,paper_id:paperId,notes:''});
+    document.getElementById('lib-count').textContent=savedPapers.length;
+    renderResults(currentSearchResults);
+    flash(isSaved?'Removed from library':'Saved to library','success');
+    const save=document.getElementById('detail-save');
+    if(save&&currentDetail?.paperId===paperId)save.textContent=isSaved?'Save to Library':'Remove from Library';
+    await loadLibrary();
+  }catch(error){flash(error.message,'error');}
+  finally{paperWrites.delete(paperId);}
 }
 
 async function openDetail(paperId) {
+  const version=++detailVersion;currentDetail=null;
   const modal = document.getElementById('detail-modal');
   const content = document.getElementById('modal-content');
   content.innerHTML = '<div class="spinner"></div>';
@@ -185,16 +198,19 @@ async function openDetail(paperId) {
   modal.classList.add('visible');
   modal.querySelector('.modal-close').focus();
   try {
-    const r = await fetch('/api/research/detail?paper_id=' + encodeURIComponent(paperId));
-    const d = await r.json();
-    if (d.error) { content.innerHTML = '<p style="color:#ef4444">' + d.error + '</p>'; return; }
+    const d = await request('/api/research/detail?paper_id=' + encodeURIComponent(paperId));
+    if(version!==detailVersion)return;
+    currentDetail=d.paper;
+    if (d.error) { content.innerHTML = '<p style="color:#ef4444">' + escHtml(d.error) + '</p>'; return; }
     renderDetail(d.paper, d.recommendations || []);
   } catch (e) {
+    if(version!==detailVersion)return;
     content.innerHTML = '<p style="color:#ef4444">Failed to load paper details</p>';
   }
 }
 
 function closeDetail() {
+  ++detailVersion;currentDetail=null;
   document.getElementById('detail-modal').classList.remove('visible');
   detailReturnFocus?.focus();
 }
@@ -207,20 +223,20 @@ function renderDetail(paper, recs) {
   const savedNote = savedPapers.find(p => p.paper_id === paper.paperId);
 
   let extLinks = '';
-  if (extIds.DOI) extLinks += `<a class="ext-link" href="https://doi.org/${extIds.DOI}" target="_blank" rel="noopener noreferrer">DOI</a>`;
-  if (extIds.ArXiv) extLinks += `<a class="ext-link" href="https://arxiv.org/abs/${extIds.ArXiv}" target="_blank" rel="noopener noreferrer">arXiv</a>`;
-  if (extIds.PubMed) extLinks += `<a class="ext-link" href="https://pubmed.ncbi.nlm.nih.gov/${extIds.PubMed}" target="_blank" rel="noopener noreferrer">PubMed</a>`;
-  if (paper.url) extLinks += `<a class="ext-link" href="${paper.url}" target="_blank" rel="noopener noreferrer">Semantic Scholar</a>`;
+  if (extIds.DOI) extLinks += `<a class="ext-link" href="https://doi.org/${encodeURIComponent(extIds.DOI)}" target="_blank" rel="noopener noreferrer">DOI</a>`;
+  if (extIds.ArXiv) extLinks += `<a class="ext-link" href="https://arxiv.org/abs/${encodeURIComponent(extIds.ArXiv)}" target="_blank" rel="noopener noreferrer">arXiv</a>`;
+  if (extIds.PubMed) extLinks += `<a class="ext-link" href="https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(extIds.PubMed)}" target="_blank" rel="noopener noreferrer">PubMed</a>`;
+  if (paper.url) extLinks += `<a class="ext-link" href="${safeURL(paper.url)}" target="_blank" rel="noopener noreferrer">Semantic Scholar</a>`;
 
   let recHtml = '';
   if (recs.length) {
     recHtml = '<div class="label">Recommended Papers</div>';
     for (const r of recs) {
       const ra = (r.authors || []).slice(0, 3).map(a => a.name).join(', ');
-      recHtml += `<div class="rec-card" onclick="openDetail('${r.paperId || ''}')">
+      recHtml += `<button type="button" class="rec-card" onclick="openDetail(${arg(r.paperId || '')})">
         <div class="rec-title">${escHtml(r.title || 'Untitled')}</div>
-        <div class="rec-auth">${escHtml(ra)}${(r.authors||[]).length > 3 ? ', …' : ''} — ${r.year || ''}</div>
-      </div>`;
+        <div class="rec-auth">${escHtml(ra)}${(r.authors||[]).length > 3 ? ', …' : ''} — ${escHtml(r.year || '')}</div>
+      </button>`;
     }
   }
 
@@ -230,18 +246,20 @@ function renderDetail(paper, recs) {
     <div class="authors">${escHtml(authors)}</div>
     <div class="meta-row">
       ${paper.venue ? `<span>${escHtml(paper.venue)}</span>` : ''}
-      ${paper.year ? `<span>${paper.year}</span>` : ''}
-      <span>${cites} citations</span>
-      ${paper.fieldsOfStudy ? `<span>${(paper.fieldsOfStudy || []).join(', ')}</span>` : ''}
+      ${paper.year ? `<span>${escHtml(paper.year)}</span>` : ''}
+      <span>${escHtml(cites)} citations</span>
+      ${paper.fieldsOfStudy ? `<span>${escHtml((paper.fieldsOfStudy || []).join(', '))}</span>` : ''}
     </div>
     ${extLinks ? `<div class="external-links">${extLinks}</div>` : ''}
     <div style="display:flex;gap:8px;margin-top:12px">
-      <button class="btn btn-xs ${isSaved ? 'btn-danger' : 'btn-success'}" onclick="toggleSave('${paper.paperId}')">${isSaved ? 'Remove from Library' : 'Save to Library'}</button>
+      <button id="detail-save" class="btn btn-xs ${isSaved ? 'btn-danger' : 'btn-success'}" onclick="toggleSave(${arg(paper.paperId)})">${isSaved ? 'Remove from Library' : 'Save to Library'}</button>
     </div>
     <div class="label">Abstract</div>
     <div class="abstract-text">${escHtml(paper.abstract || 'No abstract available')}</div>
     <div class="label">Notes</div>
-    <textarea class="notes-area" id="detail-notes" placeholder="Add your research notes here…" oninput="saveNotes('${paper.paperId}')">${escHtml(savedNote?.notes || '')}</textarea>
+    <textarea class="notes-area" id="detail-notes" placeholder="Add your research notes here…">${escHtml(savedNote?.notes || '')}</textarea>
+    <button type="button" id="save-notes" class="btn btn-secondary btn-sm" onclick="saveNotes(${arg(paper.paperId)})">Save notes</button>
+    <span id="notes-status" role="status"></span>
     <div class="label">Citation</div>
     <div class="abstract-text" style="font-size:.78rem;font-style:italic">${escHtml(paper._citation || '')}</div>
     ${recHtml}
@@ -249,14 +267,22 @@ function renderDetail(paper, recs) {
 }
 
 async function saveNotes(paperId) {
-  const notes = document.getElementById('detail-notes').value;
-  await fetch('/api/research/save/notes', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paper_id: paperId, notes: notes}) });
+  const input=document.getElementById('detail-notes'), status=document.getElementById('notes-status'), button=document.getElementById('save-notes');
+  if(button.disabled)return;
+  if(!savedPapers.some(p=>p.paper_id===paperId)){status.textContent='Save this paper to your library first.';return;}
+  const notes=input.value;button.disabled=true;status.textContent='Saving...';
+  try{await request('/api/research/save/notes',post({paper_id:paperId,notes}));
+    const saved=savedPapers.find(p=>p.paper_id===paperId);if(saved)saved.notes=notes;
+    status.textContent=input.value===notes?'Notes saved.':'Saved. Your newer edits still need saving.';
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
 }
 
 async function loadLibrary() {
+  const version=++libraryVersion;
   try {
-    const r = await fetch('/api/research/saved');
-    const d = await r.json();
+    const d = await request('/api/research/saved');
+    if(version!==libraryVersion)return;
     savedPapers = d.papers || [];
     document.getElementById('lib-count').textContent = savedPapers.length;
     const grid = document.getElementById('library-grid');
@@ -272,24 +298,24 @@ async function loadLibrary() {
       const authors = (p.authors || []).slice(0, 4).map(a => a.name || a).join(', ');
       const tags = p.tags || [];
       html += `<div class="lib-card">
-        <button type="button" class="lib-title" onclick="openDetail('${p.paper_id}')">${escHtml(p.title || 'Untitled')}</button>
+        <button type="button" class="lib-title" onclick="openDetail(${arg(p.paper_id)})">${escHtml(p.title || 'Untitled')}</button>
         <div class="lib-authors">${escHtml(authors)}${(p.authors||[]).length > 4 ? ', …' : ''}</div>
         <div class="lib-meta">
           ${p.venue ? `<span>${escHtml(p.venue)}</span>` : ''}
-          ${p.year ? `<span>${p.year}</span>` : ''}
+          ${p.year ? `<span>${escHtml(p.year)}</span>` : ''}
           <span>Saved ${new Date(p.saved_at).toLocaleDateString()}</span>
         </div>
         ${p.notes ? `<div class="lib-notes">${escHtml(p.notes)}</div>` : ''}
         ${tags.length ? `<div class="lib-tags">${tags.map(t => `<span class="lib-tag">${escHtml(t)}</span>`).join('')}</div>` : ''}
         <div class="lib-actions">
-          <button class="btn btn-ghost btn-xs" onclick="openDetail('${p.paper_id}')">View</button>
-          <button class="btn btn-danger btn-xs" onclick="toggleSave('${p.paper_id}')">Remove</button>
+          <button class="btn btn-ghost btn-xs" onclick="openDetail(${arg(p.paper_id)})">View</button>
+          <button class="btn btn-danger btn-xs" onclick="toggleSave(${arg(p.paper_id)})">Remove</button>
         </div>
       </div>`;
     }
     grid.innerHTML = html;
   } catch (e) {
-    console.error('Failed to load library', e);
+    if(version===libraryVersion)flash(e.message,'error');
   }
 }
 

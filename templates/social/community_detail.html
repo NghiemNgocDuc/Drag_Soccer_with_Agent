@@ -22,6 +22,7 @@ pre.code{background:#29252b;color:var(--as-on-dark);border:1px solid #4a3b43;bor
 <main class="as-main" id="as-content">
 <div class="detail-topline"><a href="/community">&larr; Community models</a><span class="workshop-muted">Shared strategy</span></div>
 {{ page_header('Workshop / Community model', model.name, model.description or 'Explore this community strategy and its performance on the pitch.') }}
+<p id="community-status" class="as-action-status" role="status" aria-live="polite" hidden></p>
 <div class="detail-topline"><p class="meta">Built by <strong>{{ model.owner_name }}</strong>{% if model.created_at %} &middot; {{ model.created_at[:10] }}{% endif %}</p><div class="workshop-actions"><button class="btn btn-secondary" id="like-btn" onclick="toggleLike()" aria-pressed="false"><span id="like-label">Like model</span> (<span id="like-count">{{ model.likes }}</span>)</button><a href="#comments" class="btn btn-ghost">{{ model.comments|length }} comments</a></div></div>
 <div class="detail-layout">
   <div>
@@ -34,24 +35,40 @@ pre.code{background:#29252b;color:var(--as-on-dark);border:1px solid #4a3b43;bor
 </div>
 </main>
 <script>
-const MODEL_ID = "{{ model.id }}";
+const MODEL_ID = {{ model.id | tojson }};
+let commentPending = false;
+function communityStatus(text) {
+  const status = document.getElementById('community-status');
+  status.hidden = false; status.textContent = text;
+}
 async function toggleLike(){
-  const r=await fetch(`/api/community/${MODEL_ID}/like`, {method:'POST'});
-  const j=await r.json();
-  if(j.error){ alert(j.error); return; }
-  document.getElementById('like-count').textContent=j.likes;
   const btn=document.getElementById('like-btn');
-  document.getElementById('like-label').textContent=j.liked?'Liked model':'Like model';
-  btn.setAttribute('aria-pressed',j.liked?'true':'false');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  communityStatus('Updating like…');
+  try {
+    const j = await AgentSoccerRequests.json(`/api/community/${encodeURIComponent(MODEL_ID)}/like`, {method:'POST'});
+    document.getElementById('like-count').textContent=j.likes;
+    document.getElementById('like-label').textContent=j.liked?'Liked model':'Like model';
+    btn.setAttribute('aria-pressed',j.liked?'true':'false');
+    communityStatus(j.liked ? 'Model liked.' : 'Like removed.');
+  } catch (error) { communityStatus(error.message); }
+  finally { btn.disabled = false; }
 }
 async function postComment(){
+  if (commentPending) return;
   const inp=document.getElementById('comment-input');
   const body=(inp.value||'').trim();
-  if(!body){ alert('Comment required'); return; }
-  const r=await fetch(`/api/community/${MODEL_ID}/comment`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({body})});
-  const j=await r.json();
-  if(j.error){ alert(j.error); return; }
-  location.reload();
+  if(!body){ communityStatus('Enter a comment first.'); inp.focus(); return; }
+  const btn = document.querySelector('.comment-form button');
+  commentPending = true; btn.disabled = true; inp.disabled = true;
+  communityStatus('Posting comment…');
+  try {
+    await AgentSoccerRequests.json(`/api/community/${encodeURIComponent(MODEL_ID)}/comment`,
+      {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({body})});
+    location.reload();
+  } catch (error) { communityStatus(error.message); }
+  finally { commentPending = false; btn.disabled = false; inp.disabled = false; }
 }
 </script>
 <script src="/static/js/ui/feedback.js"></script>

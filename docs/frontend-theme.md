@@ -96,3 +96,46 @@ accessibility audit.
 `verify_frontend_dialogs.py` exercise navigation, account forms, the AI editor,
 customization and dialogs. `verify_match_focus.py` covers the large pitch,
 settings disclosures, fullscreen and controls. All use isolated local data.
+
+`verify_side_features.py` exercises delayed/failed requests and duplicate clicks
+on ranked standings, tournament actions, community likes/comments, profile photos
+and customization. Ranked reads cancel stale seasons; mutations have explicit
+busy/error feedback and no automatic retries. Shared `page-requests.js` bounds
+fetch and response decoding (15 seconds, 90 for tournament actions). Achievement
+notices are keyboard links, retain focus until the user leaves, and honor motion
+preferences. `node --test tests/frontend/test_page_requests.mjs` covers transport
+failures, timeout, cancellation and request payload preservation.
+
+Profile photo selection ignores out-of-order file reads, supports keyboard file
+selection, and locks upload/removal while a request is active. The removal API
+reports storage/profile write failures instead of returning false success.
+The extended review covers friends, direct messages, clans, research, model
+standings, tutorial checks, analytics and the spectator list. Chat retains the
+recipient and ignores responses from previous conversations; pending sends are
+not duplicated and newer drafts survive successful sends. Canceled invitations
+send nothing. Clan writes check responses, render user text literally, preserve
+fractional UTC offsets and reflect tournament membership. Research details can
+save papers directly; notes use an explicit Save notes action with success/error
+feedback. Late detail, ranking and tutorial responses cannot replace current UI.
+Analytics and spectator failures surface visible recovery feedback.
+
+The old coin shop deducted balances without granting ownership. Its purchase
+endpoint now returns 409 without spending coins; customization links to the
+existing achievement rewards instead. Re-enabling purchases requires durable
+ownership and an atomic debit/grant operation. Existing balances are preserved;
+this change does not reconstruct or refund historical transactions.
+
+Run `python tools/browser/verify_social_features.py` for the extended checks.
+It uses browser fixtures for chat, invitations and research; no real messages
+or invitations are sent. Thirteen additional routes are checked at 1280 and
+375 pixels, alongside action races and failure recovery. The original side-feature,
+workshop and online reliability harnesses cover the surrounding flows. External
+account providers, production storage and academic search availability remain
+outside these isolated tests.
+
+Validation after the extended review: 1,429 backend tests passed (4 skipped),
+315 browser checks passed across the shared frontend, workshop, social,
+side-feature, dialog and online reliability harnesses, and all 118 frontend
+JavaScript tests passed (including the 6 request-helper tests). `git diff --check`
+reported no whitespace errors. Browser captures include the clan page at both
+desktop and mobile widths; user-controlled member text remained literal.

@@ -14,6 +14,7 @@
 {{ app_nav('compete') }}
 <main class="as-main" id="as-content">
 {{ page_header('Tournament', t.name, 'Follow every round from the first matchup to the final.', '/tournaments', 'All tournaments') }}
+<p class="as-action-status" id="tournament-status" role="status" aria-live="polite" hidden></p>
 <div class="cp-banner"><p><strong>{{ t.participants|length }} participants</strong> / {{ t.matches|length }} matches</p><span class="cp-status {{ t.status }}">{{ t.status }}</span></div>
 {% if t.status == 'pending' %}
 <section class="cp-panel">
@@ -59,9 +60,35 @@
 <section class="cp-panel cp-chat-panel"><div class="cp-section-head"><div><h2>Tournament chat</h2><p class="cp-muted">A shared space for the organiser and invited friends.</p></div></div><div id="lobby-chat" style="height:340px"></div></section>
 </main>
 <script>
-function addParticipant(type){let s=document.getElementById(type+'Select'),v=s.value,t=s.options[s.selectedIndex].text;if(!v)return;fetch('/tournaments/{{ t.id }}/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({participant_id:v,name:t})}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else alert(d.error);});}
-function generateBracket(){fetch('/tournaments/{{ t.id }}/generate',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else alert(d.error);});}
-function simulateMatch(id){fetch('/tournaments/{{ t.id }}/simulate/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok){if(d.achievements&&d.achievements.length){AW.handle(d);setTimeout(()=>location.reload(),2200);}else location.reload();}else alert(d.error);});}
+const tournamentBase = '/tournaments/' + encodeURIComponent({{ t.id | tojson }});
+let tournamentBusy = false;
+async function tournamentAction(path, payload, message) {
+  if (tournamentBusy) return;
+  tournamentBusy = true;
+  const buttons = [...document.querySelectorAll('main button[onclick]')];
+  const disabled = buttons.map(btn => btn.disabled);
+  buttons.forEach(btn => btn.disabled = true);
+  const status = document.getElementById('tournament-status');
+  status.hidden = false; status.textContent = message;
+  try {
+    const data = await AgentSoccerRequests.json(tournamentBase + path, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: payload ? JSON.stringify(payload) : undefined, timeoutMs: 90000,
+    });
+    if (data.achievements?.length && window.AW) {
+      AW.handle(data); await new Promise(resolve => setTimeout(resolve, 2200));
+    }
+    location.reload();
+  } catch (error) {status.textContent = error.message;}
+  finally {tournamentBusy = false; buttons.forEach((btn, i) => btn.disabled = disabled[i]);}
+}
+function addParticipant(type) {
+  const select = document.getElementById(type + 'Select');
+  if (!select?.value) {select?.focus(); return;}
+  return tournamentAction('/add', {participant_id: select.value, name: select.selectedOptions[0].text}, 'Adding participant…');
+}
+function generateBracket() {return tournamentAction('/generate', null, 'Generating bracket…');}
+function simulateMatch(id) {return tournamentAction('/simulate/' + encodeURIComponent(id), null, 'Simulating match. This may take a moment…');}
 </script>
 <script src="/static/js/ui/chat.js"></script>
 <script src="/static/js/ui/achievements.js"></script>

@@ -279,6 +279,26 @@ def test_photo_routes_require_login():
     assert r.status_code in (302, 401)
 
 
+def test_photo_remove_storage_failure_does_not_clear_profile(monkeypatch):
+    monkeypatch.setattr('db.profile_photos.remove_avatar', lambda _uid: False)
+    updates = []
+    monkeypatch.setattr('db.profiles.set_avatar_url', lambda *args: updates.append(args))
+    response = make_client().delete('/api/profile/photo')
+    assert response.status_code == 503
+    assert 'storage' in response.get_json()['error']
+    assert not response.get_json().get('ok')
+    assert not updates
+
+
+def test_photo_remove_profile_failure_reports_partial_result(monkeypatch):
+    monkeypatch.setattr('db.profile_photos.remove_avatar', lambda _uid: True)
+    monkeypatch.setattr('db.profiles.set_avatar_url', lambda *_args: False)
+    response = make_client().delete('/api/profile/photo')
+    assert response.status_code == 502
+    assert 'removed from storage' in response.get_json()['error']
+    assert not response.get_json().get('ok')
+
+
 #  Forgot password 
 
 def test_forgot_password_calls_supabase(monkeypatch):
@@ -439,3 +459,14 @@ def test_pages_render():
     assert app.test_client().get("/forgot-password").status_code == 200
     assert app.test_client().get("/reset-password").status_code == 200
     assert "Forgot password" in app.test_client().get("/login").get_data(as_text=True)
+def test_shop_cannot_charge_without_granting_item(monkeypatch):
+    from db import money
+    import app as application
+
+    monkeypatch.setattr(money, "spend_coins", lambda *args: (_ for _ in ()).throw(AssertionError("must not charge")))
+    with application.app.test_client() as client:
+        with client.session_transaction() as session:
+            session.update(user_id="dev:shop-regression", username="Shop QA")
+        response = client.post("/api/money/shop/buy", json={"item": "ball_galaxy"})
+        assert response.status_code == 409
+        assert "unavailable" in response.get_json()["error"]
