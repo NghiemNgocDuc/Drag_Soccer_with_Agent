@@ -13,16 +13,24 @@ For the currently served Canvas 2D game, use:
 python tools/browser/verify_frontend.py
 python tools/browser/verify_side_features.py
 python tools/browser/verify_social_features.py
+python tools/browser/verify_player_lists.py
+python tools/browser/verify_mobile_design.py
 python tools/browser/verify_2d.py
 python tools/browser/verify_match_setup.py
 python tools/browser/verify_model_picker.py
 python tools/browser/verify_online_reliability.py
+python tools/browser/verify_network_experience.py
+python tools/browser/verify_network_boot.py
+python tools/browser/verify_spectator_network.py
 ```
 
 The online verifier runs independent local sessions, injects request failures in
 a test-only template, and saves reports/screenshots under
 `%TEMP%/agent-soccer-online-reliability/`. Older 3D-specific verifiers below retain
 their historical renderer assumptions.
+
+Network measurements, cache behavior, font rebuilding and remaining request
+constraints are documented in [network performance](../docs/network-performance.md).
 
 Run `python tools/run_tests.py` for isolated Python regression checks. External
 integrations are disabled before the app is imported; additional pytest

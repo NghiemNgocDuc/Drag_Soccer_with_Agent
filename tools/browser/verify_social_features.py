@@ -87,8 +87,8 @@ def run():
             page.locator('#new-chat-search').fill('New')
             page.wait_for_function('pending.length===2')
             page.evaluate("() => {answer(1,[{id:'new',username:'New player'}]);answer(0,[{id:'old',username:'Old player'}]);}")
-            page.wait_for_function("document.querySelector('#new-chat-results').textContent==='New player'")
-            check('Player search ignores stale responses',page.locator('#new-chat-results').inner_text()=='New player')
+            page.wait_for_function("document.querySelector('#new-chat-results .friend-name')?.textContent==='New player'")
+            check('Player search ignores stale responses',page.locator('#new-chat-results .friend-name').inner_text()=='New player')
 
             page.evaluate(HOLD, '/chat/')
             page.evaluate("() => {window.testChat=new ChatPanel({mount:document.querySelector('#dm-chat-mount'),scope:'dm',withUid:'old',collapsed:false,pollMs:60000});testChat.setConversation('new-conv','New friend','new');testChat.poll();}")

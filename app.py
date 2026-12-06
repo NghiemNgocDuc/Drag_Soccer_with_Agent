@@ -24,6 +24,7 @@ from game.session import (
 )
 from models.soccer_logic import apply_kick, apply_penalty_kick, _setup_penalty_positions, normalize_kick, human_player_index, advance_match_clock, match_clock, team_movement_enabled
 from models.search_budget import get_model_move, is_builtin, DEFAULT_BUDGET_S
+from services.static_assets import install_static_versions
 
 #  Mem0-style memory (short/long) 
 try:
@@ -44,6 +45,7 @@ _sentry_init()
 import services.posthog as _ph
 
 app = Flask(__name__)
+install_static_versions(app)
 app.secret_key = SECRET_KEY
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -61,13 +63,6 @@ def _security_headers(resp):
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if not _dev_mode:
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    # CDN cache for versioned static (Three.js, workflow.png, design-system.css) — 1y immutable
-    if request.path.startswith("/static/"):
-        if request.path.startswith("/static/vendor/") or request.path.endswith(".png"):
-            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        else:
-            resp.headers["Cache-Control"] = "public, max-age=3600, must-revalidate"
-        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     # Backpressure hint
     resp.headers.setdefault("X-RateLimit-Remaining", "100")
     return resp
@@ -262,7 +257,13 @@ def _awaiting_match_setup(state: dict) -> bool:
     return state.get("match_started") is False
 
 
-def _full_state(state: dict, extra: dict | None = None) -> dict:
+def _public_game_state(state: dict, *, clock: dict | None = None) -> dict:
+    """Client-visible match data, without undo snapshots or server-only state.
+
+    Keep the event history intact: workshop logs and match highlights/ratings
+    consume it. Online trajectory catch-up is carried separately in move_log.
+    This builder has no persistence or achievement-draining side effects.
+    """
     from models.team_roles import team_roles
     from models.custom_lineup import lineup_for
     from models.playstyle import playstyle_level
@@ -325,7 +326,17 @@ def _full_state(state: dict, extra: dict | None = None) -> dict:
         "player_plan_progress_b": state.get("player_plan_progress_b"),
     }
     result["penalty_goalkeeper_move"] = state.get("penalty_goalkeeper_move")
-    result.update(match_clock(state))
+    for key in ("online_move_count", "termination", "forfeited_by",
+                "model_name_a", "model_name_b", "first_kicker",
+                "keeper_style_a", "keeper_style_b"):
+        if key in state:
+            result[key] = state[key]
+    result.update(match_clock(state) if clock is None else clock)
+    return result
+
+
+def _full_state(state: dict, extra: dict | None = None) -> dict:
+    result = _public_game_state(state)
     if extra:
         result.update(extra)
     if state.get("game_over") and state.get("game_mode") == "hvai" and not state.get("_finalized"):
@@ -4105,20 +4116,24 @@ def online_room_state(room_id):
             pass  # Return the current result; the next poll can retry.
         room = _get_room(room_id) or room
     revision = _online_move_count(room)
-    room["game"]["online_move_count"] = revision
-    room["game"].update(_online_clock_fields(room))
-    resp = {"game": room["game"], "name_a": room["name_a"], "name_b": room["name_b"],
+    game = _public_game_state(room["game"], clock=_online_clock_fields(room))
+    game["online_move_count"] = revision
+    resp = {"game": game, "name_a": room["name_a"], "name_b": room["name_b"],
             "status": room["status"], "room_id": room_id, "move_count": revision,
             "ranked": room.get("ranked", False)}
     if room.get("ranked_result"):
         resp["ranked_result"] = room["ranked_result"]
     my_uid = uid()
     resp["my_side"] = "a" if my_uid == room["player_a"] else "b" if my_uid == room["player_b"] else None
-    if room.get("last_move") and revision > since_kick:
+    # A fresh participant/spectator snaps to this roster. It cannot replay a
+    # partial past match, so do not download the retained 20-move trajectory
+    # batch on entry. Non-negative cursors still receive full catch-up tracks.
+    if since_kick >= 0 and room.get("last_move") and revision > since_kick:
         resp["last_move"] = {**room["last_move"], "kick_count": revision}
     move_log = room.get("move_log") or []
     if move_log:
-        resp["moves"] = [item for item in move_log if item.get("kick_count", 0) > since_kick]
+        resp["moves"] = ([item for item in move_log if item.get("kick_count", 0) > since_kick]
+                         if since_kick >= 0 else [])
     if request.args.get("voice_after") is not None and resp["my_side"]:
         from db.voice import get_voice_signals
         from db.chat import get_blocked
@@ -4192,9 +4207,9 @@ def online_move(room_id):
         return jsonify({"error": "Not a player in this room"}), 403
     game = room["game"]
     if _advance_online_clock(room_id, room):
-        game.update(_online_clock_fields(room))
         return jsonify({"error": "The period changed. Refresh and try again.",
-                        "period_changed": True, "game": game,
+                        "period_changed": True,
+                        "game": _public_game_state(game, clock=_online_clock_fields(room)),
                         "move_count": _online_move_count(room), "status": room["status"]}), 409
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -4244,8 +4259,8 @@ def online_move(room_id):
         _finish_online_room(room_id, room)
     else:
         _save_room(room_id, room)
-    game.update(_online_clock_fields(room))
-    response = {"move_result": move_res, "game": game, "move_count": revision,
+    response = {"move_result": move_res,
+                "game": _public_game_state(game, clock=_online_clock_fields(room)), "move_count": revision,
                 "status": room["status"], "achievements": _ach_toasts()}
     if room.get("ranked_result"):
         response["ranked_result"] = room["ranked_result"]
@@ -4287,7 +4302,9 @@ def online_leave(room_id):
         _finish_online_room(room_id, room)
     else:
         _online_presence_finished(room)
-    response = {"ok": True, "status": room["status"], "game": room["game"], "move_count": _online_move_count(room)}
+    response = {"ok": True, "status": room["status"],
+                "game": _public_game_state(room["game"], clock=_online_clock_fields(room)),
+                "move_count": _online_move_count(room)}
     if room.get("ranked_result"):
         response["ranked_result"] = room["ranked_result"]
     return jsonify(response)
@@ -4679,6 +4696,8 @@ def api_send_friend_request():
     from db.supabase_client import service
     from db.friends import FRIEND_CAP
     data   = request.get_json(silent=True) or {}
+    if not isinstance(data, dict) or not isinstance(data.get("username", ""), str):
+        return jsonify({"error": "Username must be text"}), 400
     target = (data.get("username") or "").strip()
     if not target:
         return jsonify({"error": "Username required"}), 400
@@ -4689,7 +4708,7 @@ def api_send_friend_request():
     # cap 32
     if len(_get_friends(my_uid)) >= FRIEND_CAP:
         return jsonify({"error": f"Friend list full (max {FRIEND_CAP})"}), 400
-    # exact match first, then ilike fallback — EA FC style
+    # Case-insensitive exact names only; SQL wildcard characters are literal.
     target_uid = target_name = None
     try:
         if service:
@@ -4697,8 +4716,9 @@ def api_send_friend_request():
             if exact and exact.data:
                 target_uid, target_name = exact.data["id"], exact.data["username"]
             else:
-                res = (service.table("profiles").select("id,username").ilike("username", target).limit(1).execute())
-                row = (res.data or [None])[0] if res.data else None
+                pattern = target.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                res = (service.table("profiles").select("id,username").ilike("username", pattern).limit(2).execute())
+                row = next((row for row in (res.data or []) if str(row.get("username", "")).casefold() == target.casefold()), None)
                 if row:
                     target_uid, target_name = row["id"], row["username"]
         else:
@@ -4707,15 +4727,12 @@ def api_send_friend_request():
                 if _name.lower() == target.lower():
                     target_uid, target_name = _uid, _name
                     break
-            if not target_uid:
-                for _uid, _name in _MEM_USERS.items():
-                    if target.lower() in _name.lower():
-                        target_uid, target_name = _uid, _name
-                        break
         if not target_uid:
             return jsonify({"error": "User not found"}), 404
     except Exception:
         return jsonify({"error": "User lookup failed"}), 500
+    if target_uid == my_uid:
+        return jsonify({"error": "You can't add yourself"}), 400
     if any(f["uid"] == target_uid for f in _get_friends(my_uid)):
         return jsonify({"error": "Already friends"}), 400
     # use persistent check
@@ -4815,6 +4832,8 @@ def api_remove_friend(friend_uid):
 @login_required
 def api_update_friend(friend_uid):
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected an object"}), 400
     # allow nickname and favorite
     nickname_set = "nickname" in data
     favorite_set = "favorite" in data
@@ -4822,6 +4841,10 @@ def api_update_friend(friend_uid):
         return jsonify({"error": "No fields to update"}), 400
     nickname = data.get("nickname") if nickname_set else None
     favorite = data.get("favorite") if favorite_set else None
+    if nickname_set and not isinstance(nickname, str):
+        return jsonify({"error": "Nickname must be text (empty to clear)"}), 400
+    if favorite_set and not isinstance(favorite, bool):
+        return jsonify({"error": "Favorite must be true or false"}), 400
     if nickname is not None and len(str(nickname).strip()) > 24:
         return jsonify({"error": "Nickname max 24 chars"}), 400
     if favorite is not None:

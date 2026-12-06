@@ -160,6 +160,69 @@ def test_recent_after_push():
     assert len(recent2) == 30
     assert recent2[0]["uid"] == "dev:other34"
 
+
+def test_clear_nickname_and_favorite_order_survive_cached_reads():
+    a, b, c = new_uid(), new_uid(), new_uid()
+    fdb.add_friend_pair(a, "Owner", b, "First")
+    fdb.add_friend_pair(a, "Owner", c, "Second")
+    fdb.update_friend(a, c, nickname="Captain", favorite=True)
+    assert fdb.list_friends(a)[0]["uid"] == c
+    fdb.update_friend(a, c, nickname="   ")
+    assert fdb.list_friends(a)[0]["nickname"] is None
+    assert fdb.list_friends(a)[0]["favorite"] is True
+    fdb.remove_friend_pair(a, c)
+    assert [f["uid"] for f in fdb.list_friends(a)] == [b]
+    assert not fdb.list_friends(c)
+    assert not fdb.are_friends(a, c)
+
+
+def test_legacy_cached_friend_can_be_edited_and_removed():
+    a, b = new_uid(), new_uid()
+    appmod._save_friends(a, [{"uid": b, "username": "Legacy"}])
+    appmod._save_friends(b, [{"uid": a, "username": "Owner"}])
+    assert fdb.update_friend(a, b, nickname="New name")["nickname"] == "New name"
+    fdb.remove_friend_pair(a, b)
+    assert fdb.list_friends(a) == fdb.list_friends(b) == []
+
+
+@pytest.mark.parametrize("payload", [{"nickname": 42}, {"nickname": None}, {"favorite": "false"}, {"favorite": 0}, ["bad"]])
+def test_friend_patch_rejects_invalid_types(payload):
+    with appmod.app.test_client() as client:
+        with client.session_transaction() as session:
+            session.update(user_id=new_uid(), username="Owner")
+        assert client.patch('/api/friends/other', json=payload).status_code == 400
+
+
+def test_friend_request_requires_exact_name_and_rejects_resolved_self():
+    me, other = new_uid(), new_uid()
+    _MEM_USERS[me] = "RenamedOwner"
+    _MEM_USERS[other] = "ExactOtherPlayer"
+    with appmod.app.test_client() as client:
+        with client.session_transaction() as session:
+            session.update(user_id=me, username="OldOwnerName")
+        assert client.post('/api/friends/request', json={"username":"ExactOther"}).status_code == 404
+        assert not fdb.list_requests(other)
+        assert client.post('/api/friends/request', json={"username":"renamedowner"}).status_code == 400
+        assert client.post('/api/friends/request', json={"username":"exactotherplayer"}).status_code == 200
+        assert fdb.list_requests(other)[0]["from_uid"] == me
+
+
+def test_supabase_clear_nickname_writes_null(monkeypatch):
+    patches = []
+    class Query:
+        def update(self, patch):
+            patches.append(patch)
+            return self
+        def eq(self, *args): return self
+        def execute(self): return None
+    class Service:
+        def table(self, name): return Query()
+    monkeypatch.setattr(fdb, '_svc', lambda: Service())
+    monkeypatch.setattr(fdb, 'are_friends', lambda *args: True)
+    monkeypatch.setattr(fdb, 'list_friends', lambda uid: [{"uid":"friend", "nickname":None}])
+    fdb.update_friend('owner', 'friend', nickname='')
+    assert patches == [{"nickname":None}]
+
 def test_api_friends_returns_presence_and_recent():
     with appmod.app.test_client() as c:
         c.post("/auth/register", json={"email": "api_alice@test.com", "password": "123456", "confirm": "123456", "username": "api_alice"})

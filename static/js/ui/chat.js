@@ -131,7 +131,7 @@
     this.me = null;
     this.msgs = new Map();
     this.unread = 0;
-    this._timer = null;
+    this._poller = null;
     this._destroyed = false;
     this._generation = 0;
     this._polling = null;
@@ -223,6 +223,9 @@
     this._gifBtn.title = 'GIF';
     this._gifBtn.addEventListener('click', function () {
       self._grid.style.display = 'none';
+      self._gifGrid.querySelectorAll('img[data-src]').forEach(function (img) {
+        img.src = img.dataset.src; img.removeAttribute('data-src');
+      });
       self._gifGrid.style.display = (self._gifGrid.style.display === 'grid') ? 'none' : 'grid';
     });
     inputRow.appendChild(this._gifBtn);
@@ -270,7 +273,7 @@
       var b = document.createElement('button');
       b.type = 'button';
       var img = document.createElement('img');
-      img.src = url; img.loading = 'lazy'; img.alt = 'gif';
+      img.dataset.src = url; img.loading = 'lazy'; img.alt = 'gif';
       b.appendChild(img);
       b.addEventListener('click', function () { self.send(url); self._gifGrid.style.display='none'; });
       self._gifGrid.appendChild(b);
@@ -303,14 +306,20 @@
 
   ChatPanel.prototype.start = function () {
     var self = this;
-    if (this._timer || this._destroyed) return;
-    this._setEnabled(true);
-    this.poll();
-    this._timer = setInterval(function () { self.poll(); }, this.opts.pollMs);
+    if (this._destroyed) return;
+    if (!this._poller) this._poller = AgentSoccerRequests.poll(function (signal) {
+      return self._read(signal);
+    }, {intervalMs: this.opts.pollMs, maxDelayMs: 30000});
+    if (!this._sending) this._setEnabled(true);
+    this._poller.start();
+  };
+
+  ChatPanel.prototype.pause = function () {
+    if (this._poller) this._poller.stop();
   };
 
   ChatPanel.prototype.stop = function () {
-    if (this._timer) { clearInterval(this._timer); this._timer = null; }
+    this.pause();
     this._generation++;
     this._polling = null;
     this._sending = null;
@@ -319,6 +328,7 @@
   ChatPanel.prototype.destroy = function () {
     this.stop();
     this._destroyed = true;
+    if (this._poller) this._poller.destroy();
     if (this._el && this._el.parentNode) this._el.parentNode.removeChild(this._el);
   };
 
@@ -351,7 +361,6 @@
     this.msgs.clear();
     this._setEnabled(true);
     this.start();
-    this.poll();
   };
 
   ChatPanel.prototype.setRecipient = function (uid, name) {
@@ -366,7 +375,6 @@
     this.msgs.clear();
     this._setEnabled(true);
     this.start();
-    this.poll();
   };
 
   ChatPanel.prototype._setBadge = function () {
@@ -384,8 +392,12 @@
   };
 
   ChatPanel.prototype.poll = function () {
+    return this._poller ? this._poller.run() : Promise.resolve();
+  };
+
+  ChatPanel.prototype._read = function (signal) {
     var self = this;
-    if (this._destroyed || this._polling || (!this.opts.scopeId && !this.opts.withUid)) return;
+    if (this._destroyed || (!this.opts.scopeId && !this.opts.withUid)) return;
     var generation = this._generation;
     var token = this._polling = {};
     var p = new URLSearchParams({ scope: this.opts.scope, limit: '60' });
@@ -393,9 +405,9 @@
     else if (this.opts.withUid) p.set('with', this.opts.withUid);
     p.set('after', String(this.after));
     if (this.opts.scope === 'dm' && !this._el.classList.contains('collapsed')) p.set('mark_read', '1');
-    AgentSoccerRequests.json('/chat/messages?' + p.toString())
+    return AgentSoccerRequests.json('/chat/messages?' + p.toString(), {signal})
       .then(function (d) {
-        if (self._destroyed || generation !== self._generation) return;
+        if (signal.aborted || self._destroyed || generation !== self._generation) return;
         self._hintEl.style.display = 'none';
         if (d.me) self.me = d.me;
         if (d.scope_id) self.opts.scopeId = d.scope_id;
@@ -404,9 +416,10 @@
         if (!isNaN(na)) self.after = na;
       })
       .catch(function (error) {
-        if (self._destroyed || generation !== self._generation) return;
+        if (signal.aborted || self._destroyed || generation !== self._generation) return;
         self._hintEl.style.display = 'block';
         self._hintEl.textContent = error.message + ' Chat will reconnect automatically.';
+        throw error;
       }).finally(function () { if (self._polling === token) self._polling = null; });
   };
 

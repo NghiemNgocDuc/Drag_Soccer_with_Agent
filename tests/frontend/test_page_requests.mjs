@@ -45,6 +45,17 @@ test('external cancellation reaches fetch', async () => {
   controller.abort();
   await assert.rejects(pending, {name:'AbortError'});
 });
+
+test('cancellation also settles a hung decoder and pre-canceled reads never fetch', async () => {
+  let calls = 0;
+  const json = fixture(async () => { calls++; return {ok:true,json:()=>new Promise(()=>{})}; });
+  const controller = new AbortController();
+  const pending = json('/read', {signal:controller.signal});
+  controller.abort();
+  await assert.rejects(pending, {name:'AbortError'});
+  await assert.rejects(json('/read', {signal:controller.signal}), {name:'AbortError'});
+  assert.equal(calls, 1);
+});
 test('network failures explain retry and are not automatically replayed', async () => {
   let calls = 0;
   const json = fixture(async () => {calls++; throw new TypeError('Failed to fetch');});

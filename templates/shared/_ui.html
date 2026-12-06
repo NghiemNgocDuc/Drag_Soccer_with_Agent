@@ -60,6 +60,11 @@
     </div>
   </nav>
 </header>
+<nav class="as-mobile-dock" aria-label="Mobile navigation">
+  {% for key,label,glyph in [('play','Play','ball'),('workshop','Soccer AI','code'),('compete','Compete','trophy'),('social','Club','users'),('learn','Learn','book')] %}
+  <a href="/hub/{{ key }}" {% if section == key %}aria-current="page"{% endif %}><span class="as-dock-icon">{{ icon(glyph,22) }}</span><span>{{ label }}</span></a>
+  {% endfor %}
+</nav>
 {%- endmacro %}
 
 {% macro page_header(eyebrow,title,description='',action_href=None,action_label=None) -%}

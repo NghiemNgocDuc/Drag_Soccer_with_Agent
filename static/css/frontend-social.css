@@ -89,7 +89,7 @@
 .as-social .friend-add-row{display:flex;gap:8px;margin-bottom:16px}
 .as-social .friend-add-row input{min-width:0;flex:1}
 .as-social .friend-item{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--sc-border);padding:14px 0}
-.as-social .friend-name{font-weight:700;flex:1;min-width:90px;font-size:.875rem}
+.as-social .friend-name{font-weight:700;flex:1;min-width:90px;max-width:100%;overflow-wrap:anywhere;font-size:.875rem}
 .as-social .friend-meta{font-size:.75rem;color:var(--sc-muted)}
 .as-social .friend-actions{display:flex;gap:6px;flex-wrap:wrap;width:100%}
 .as-social .btn-xs{min-height:36px;padding:6px 10px;border:1px solid var(--sc-border);border-radius:6px;background:var(--as-surface);color:var(--sc-ink);font-weight:600;font-size:.75rem;cursor:pointer}
@@ -250,6 +250,78 @@
 @media(max-width:760px){.as-social .hero{align-items:flex-start;flex-wrap:wrap;padding:20px}.as-social .hero-badge{border-left:0;padding:12px 0;text-align:left}.as-social .avatar{width:64px;height:64px;border-radius:10px}.as-social .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.as-social .profile-badges,.as-social .badge-grid,.as-social .clan-grid,.as-social .route-grid,.as-learn .route-grid,.as-social .account-grid,.as-social .feedback-layout,.as-social .msg-layout,.as-learn .learn-grid,.as-learn .library-grid,.as-learn .guide-grid{grid-template-columns:1fr}.as-social .msg-main,.as-social .server-chat-card{min-height:480px;height:480px}.as-social .friend-actions .btn-xs{min-height:44px}.as-social .match-teams{font-size:1rem;gap:12px}.as-social .match-score{font-size:1.4rem}.as-social .match-meta{gap:12px;flex-wrap:wrap}.as-social .match-row{padding:20px}.as-social .form-grid,.as-learn .form-grid{grid-template-columns:1fr}.as-social .feedback-layout .card{padding:24px}.as-learn .lesson-head{padding:20px;flex-wrap:wrap}.as-learn .lesson-head>div:nth-child(2){flex:1;min-width:180px}.as-learn .lesson-status{margin-left:60px}.as-learn .lesson-body{padding:0 20px 20px}.as-learn .search-row{flex-wrap:wrap}.as-learn .search-row input{flex-basis:100%}.as-learn .modal-overlay{padding:12px}.as-learn .modal{padding:24px}.as-social .winrate-card{gap:20px}.as-social .goal-grid{gap:8px}.as-social .goal-card{padding:16px 12px}.as-social .g-val{font-size:1.6rem}.as-social .g-lbl{font-size:.75rem}.as-social .route-card,.as-learn .route-card{min-height:160px}.as-learn .learn-progress{padding:20px}}
 
 /* Account metrics form one readable group instead of eight competing cards. */
+/* Clubhouse identity and player cards. Text and controls remain native DOM. */
+.as-page-messages .friends-heading{display:flex;gap:12px;align-items:center;margin-bottom:24px;}
+.as-page-messages .friends-heading>div{flex:1;min-width:0;}
+.as-page-messages .friends-heading h2{font-size:1rem;margin:0 0 4px;letter-spacing:-.02em;}
+.as-page-messages .friends-heading p{font-size:.75rem;color:var(--as-muted);line-height:1.6;margin:0;}
+.as-page-messages .friends-heading-icon{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:14px;background:var(--as-tint);color:var(--as-primary);}
+.as-page-messages .club-search{position:relative;}
+.as-page-messages .club-search>.as-icon{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--as-muted);pointer-events:none;}
+.as-page-messages .club-search input{width:100%;padding-left:40px!important;}
+.as-page-messages .friend-avatar{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:15px;background:var(--as-tint);color:var(--as-primary);font:700 1.25rem 'Space Grotesk',sans-serif;}
+.as-page-messages .friend-avatar .dot{position:absolute;right:-2px;bottom:0;width:12px;height:12px;border:2px solid var(--as-surface);}
+.as-page-messages .friend-identity{flex:1;min-width:0;}
+.as-page-messages .friend-identity .friend-name{min-width:0;}
+.as-page-messages .friend-person.is-favorite .friend-avatar{background:var(--as-primary);color:var(--as-on-dark);}
+.as-page-messages .friend-actions .friend-chat{background:var(--as-tint);border-color:var(--as-tint);color:var(--as-primary);}
+.as-page-messages .friend-favorite[aria-pressed=true]{color:var(--as-primary);border-color:var(--as-primary);}
+.as-page-messages .conversation-card .section-title{display:flex;align-items:center;gap:10px;}
+.as-page-messages .conversation-card .section-title>.as-icon{color:var(--as-primary);}
+.as-page-messages .chat-back{display:none;}
+.as-page-messages .msg-empty{display:flex;flex-direction:column;gap:16px;}
+.as-page-messages .msg-empty strong{font-size:1rem;color:var(--as-ink);font-weight:600;}
+.as-page-messages .msg-empty p{font-size:.875rem;margin:8px 0 0;}
+.as-page-messages .msg-empty-icon{display:grid;place-items:center;flex:none;width:64px;height:64px;border-radius:22px;color:var(--as-primary);background:var(--as-tint);}
+@media(max-width:760px){
+  body.as-app.as-page-messages .as-page-header{padding:24px!important;border:0;margin-bottom:20px;border-radius:24px;background:radial-gradient(ellipse at 100% 0%,#3569c0 0,transparent 70%),var(--as-dark);}
+  body.as-app.as-page-messages .as-page-header h1{color:var(--as-on-dark);font-size:2rem;margin:0 0 12px;}
+  body.as-app.as-page-messages .as-page-header .as-description{color:var(--as-on-dark-muted);font-size:.875rem;line-height:1.7;}
+  body.as-app.as-page-messages .clubhouse-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;padding:6px;border-radius:18px;background:var(--as-tint);border:0;margin-bottom:22px;}
+  body.as-app.as-page-messages .clubhouse-tabs .tab{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border:0;border-radius:13px;padding:10px 16px;color:var(--as-muted);background:transparent;font-size:.875rem;}
+  body.as-app.as-page-messages .clubhouse-tabs .tab.active{background:var(--as-surface);color:var(--as-primary);box-shadow:0 3px 9px rgb(20 38 68 / 8%);}
+  .as-page-messages .msg-layout{gap:20px;}
+  .as-page-messages .msg-side{gap:20px;}
+  body.as-app.as-page-messages .friend-card{padding:0;background:none;border:0;border-radius:0;}
+  .as-page-messages .friends-heading{gap:10px;margin:0 0 18px;}
+  .as-page-messages .friends-heading h2{font-size:.9375rem;}
+  .as-page-messages .friends-heading-icon{width:40px;height:40px;border-radius:13px;background:var(--as-primary);color:var(--as-on-dark);}
+  .as-page-messages #friend-cap{font-size:.6875rem;padding:5px 8px;background:var(--as-surface);border:1px solid var(--as-line);border-radius:9px;white-space:nowrap;}
+  .as-page-messages .friend-add{padding:16px;margin-bottom:20px;background:var(--as-surface);border:1px solid var(--as-line);border-radius:18px;}
+  .as-page-messages .friend-add-row{margin-bottom:0;gap:8px;}
+  .as-page-messages .as-field-label{font-size:.8125rem;margin-bottom:8px;}
+  .as-page-messages .friend-add #add-friend-btn{min-width:52px;border-radius:12px;}
+  .as-page-messages #friend-list{display:grid;gap:12px;margin-top:14px;}
+  .as-page-messages #friend-list>.nc-hint{padding:22px;background:var(--as-surface);border:1px dashed var(--as-line);border-radius:18px;}
+  .as-page-messages .friend-person{padding:18px 16px;gap:12px;border:1px solid var(--as-line);border-radius:22px;background:var(--as-surface);box-shadow:0 3px 9px rgb(20 38 68 / 3%);}
+  .as-page-messages .friend-person.is-favorite{border-color:#abc4ef;}
+  .as-page-messages .friend-avatar{width:48px;height:48px;border-radius:17px;font-size:1.375rem;}
+  .as-page-messages .friend-name{font-size:.9375rem;line-height:1.45;}
+  .as-page-messages .friend-meta{font-size:.75rem;}
+  .as-page-messages .friend-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:4px;}
+  .as-page-messages .friend-actions>.friend-chat,.as-page-messages .friend-actions>.friend-invite{grid-column:span 2;font-size:.875rem;min-height:46px;}
+  .as-page-messages .btn-xs{min-width:44px;min-height:44px;border-radius:11px;padding:8px;font-size:.75rem;}
+  .as-page-messages .friend-actions>.btn-xs:not(.friend-chat):not(.friend-invite){border-color:transparent;background:var(--as-soft);color:var(--as-muted);}
+  .as-page-messages .friend-actions>.friend-favorite[aria-pressed=true]{background:var(--as-tint);color:var(--as-primary);}
+  .as-page-messages :is(#friend-requests,#friend-recent)>.friend-item{padding:14px;border:1px solid var(--as-line);border-radius:16px;background:var(--as-surface);margin-top:8px;}
+  .as-page-messages .conversation-card{padding:20px 16px;border:1px solid var(--as-line);border-radius:22px;background:var(--as-surface);}
+  .as-page-messages .conversation-card .section-title{font-size:1.0625rem;margin:0 0 18px;}
+  .as-page-messages #conv-list,.as-page-messages #new-chat-results{margin-top:12px;}
+  body.as-app.as-page-messages .msg-main:not(.has-chat){display:block;height:auto;min-height:0;padding:24px 20px!important;border-radius:22px;background:var(--as-tint)!important;border-color:transparent!important;}
+  .as-page-messages .msg-main:not(.has-chat) #dm-chat-mount:empty{display:none;}
+  .as-page-messages .msg-main:not(.has-chat) .msg-empty{flex:none;padding:0;gap:14px;text-align:center;min-height:0;}
+  .as-page-messages .msg-empty-icon{background:var(--as-surface);}
+  .as-page-messages .msg-main.has-chat{height:min(640px,80dvh);min-height:360px;scroll-margin-top:14px;border-radius:22px;}
+  .as-page-messages .msg-main.has-chat .chat-back{display:flex;align-items:center;gap:8px;min-height:48px;padding:10px 16px;font-size:.8125rem;font-weight:600;}
+  .as-page-messages .chat-back>.as-icon{transform:rotate(180deg);}
+  .as-page-messages .msg-main.has-chat #dm-chat-mount{min-height:0;flex:1;}
+  html.as-motion-enabled:not(.as-motion-paused) .as-page-messages .is-new-friend{animation:club-card-enter 320ms var(--as-motion-ease) both;animation-delay:calc(var(--friend-order,0)*40ms);}
+  html.as-motion-enabled:not(.as-motion-paused) .as-page-messages :is(.btn-xs,.clubhouse-tabs .tab){transition:scale 160ms var(--as-motion-ease),background 160ms;}
+  html.as-motion-enabled:not(.as-motion-paused) .as-page-messages :is(.btn-xs,.clubhouse-tabs .tab):active{scale:.96;}
+}
+@keyframes club-card-enter{from{opacity:.35;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.as-page-messages .btn-xs,.as-page-messages .clubhouse-tabs .tab{scale:none!important;}}
+
 body.as-app.as-page-profile .hero { background:transparent; border:0; border-bottom:1px solid var(--as-line); border-radius:0; padding:0 0 28px; }
 body.as-app.as-page-profile .stats-grid { gap:0; border:1px solid var(--as-line); border-radius:10px; background:var(--as-surface); overflow:hidden; }
 body.as-app.as-page-profile .stats-grid .stat-card { border:0; border-radius:0; border-right:1px solid var(--as-line); border-bottom:1px solid var(--as-line); background:none; padding:20px 24px; }

@@ -112,7 +112,7 @@
   const reveals = document.querySelectorAll(
     '.as-landing-hero>div:first-child>*,.as-page-header>div:first-child,' +
     '.as-login-story-copy,.as-login-heading,.as-login-pitch-caption,.as-login-play-note,.as-login-features>span,.as-auth-card>h1,' +
-    '.as-destination,.workshop-link-card,.compete-link-card,.social-link-card,.as-section-top,.as-callout,.as-join-banner'
+    '.as-destination,.workshop-link-card,.compete-link-card,.social-link-card,.as-section-top,.as-callout,.as-join-banner,.hub-play-intro>div'
   );
   const revealObserver = new IntersectionObserver(entries => {
     let order = 0;

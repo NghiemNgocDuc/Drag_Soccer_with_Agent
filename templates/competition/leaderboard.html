@@ -16,8 +16,8 @@
 {{ page_header('The standings', 'Leaderboards', 'Meet the players and agents setting the pace.', '/play3d', 'Play a match') }}
 <div class="tab-bar" role="tablist" aria-label="Leaderboard type"><button type="button" class="tab active" id="tab-btn-players" onclick="switchTab('players')" role="tab" aria-selected="true" aria-controls="panel-players">Players</button><button type="button" class="tab" id="tab-btn-models" onclick="switchTab('models')" role="tab" aria-selected="false" aria-controls="panel-models">AI models</button><a class="tab" href="/leaderboard/ranked">Ranked ELO {{ icon('arrow-right') }}</a></div>
 <section id="panel-players" role="tabpanel" aria-labelledby="tab-btn-players">
-  <div class="cp-panel cp-table-panel"><div class="cp-table-intro"><div><h2>Player records</h2><p class="cp-muted">Wins, losses and draws from played matches.</p></div><span class="cp-status">{{ entries|length }} players</span></div>
-  {% if entries %}<div class="cp-table-scroll" tabindex="0" role="region" aria-label="Player standings"><table><thead><tr><th scope="col" class="rank">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th><th scope="col">Draws</th><th scope="col">Games</th><th scope="col">Win rate</th></tr></thead><tbody>{% for e in entries %}<tr><td class="rank rank-{{ loop.index }}">{{ loop.index }}</td><td class="username-cell">{% if e.avatar_url %}<img class="lb-avatar" src="{{ e.avatar_url }}" alt="">{% endif %}{{ e.username }}{% if e.username == username %} <span class="you-badge">You</span>{% endif %}</td><td>{{ e.wins }}</td><td>{{ e.losses }}</td><td>{{ e.draws }}</td><td>{{ e.games_played }}</td><td class="win-rate">{{ e.win_rate or 0 }}%</td></tr>{% endfor %}</tbody></table></div>
+  <div class="cp-panel cp-table-panel"><div class="cp-table-intro"><div><h2>Player records</h2><p class="cp-muted">Wins, losses and draws from played matches.</p></div><span class="cp-status" id="player-count" role="status">{{ entries|length }} players</span></div>
+  {% if entries %}<div style="padding:16px 24px"><label class="as-field-label" for="player-filter">Find a player in these standings</label><input type="search" id="player-filter" class="input" placeholder="Player name"></div><p id="player-filter-empty" class="cp-empty" hidden>No players match your search.</p><div class="cp-table-scroll" tabindex="0" role="region" aria-label="Player standings"><table><thead><tr><th scope="col" class="rank">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th><th scope="col">Draws</th><th scope="col">Games</th><th scope="col">Win rate</th></tr></thead><tbody id="player-rows">{% for e in entries %}<tr data-player-name="{{ e.username }}"><td class="rank rank-{{ loop.index }}">{{ loop.index }}</td><td class="username-cell">{% if e.avatar_url %}<img class="lb-avatar" src="{{ e.avatar_url }}" alt="">{% endif %}{{ e.username }}{% if e.username == username %} <span class="you-badge">You</span>{% endif %}</td><td>{{ e.wins }}</td><td>{{ e.losses }}</td><td>{{ e.draws }}</td><td>{{ e.games_played }}</td><td class="win-rate">{{ e.win_rate or 0 }}%</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<div class="cp-empty"><span class="cp-card-icon">{{ icon('users') }}</span><h2>The board is open</h2><p>Finish a match to start your record and earn a place in the standings.</p><a class="btn btn-primary" href="/play3d">Play your first match</a></div>{% endif %}</div>
 </section>
 <section id="panel-models" style="display:none" role="tabpanel" aria-labelledby="tab-btn-models">
@@ -29,6 +29,13 @@
 <div class="modal-overlay" id="detail-modal" onclick="if(event.target===this)closeModal()"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="detail-name"><h3 id="detail-name"></h3><div class="m-sub" id="detail-sub"></div><div id="detail-body"></div><button type="button" class="close-modal" onclick="closeModal()">Close benchmark details</button></section></div>
 </main>
 <script>
+document.getElementById('player-filter')?.addEventListener('input',event=>{
+  const query=event.target.value.trim().toLocaleLowerCase(), rows=[...document.querySelectorAll('#player-rows tr')];
+  let visible=0;
+  rows.forEach(row=>{row.hidden=!row.dataset.playerName.toLocaleLowerCase().includes(query);if(!row.hidden)visible++;});
+  document.getElementById('player-count').textContent=query?visible+' of '+rows.length+' players':rows.length+' players';
+  document.getElementById('player-filter-empty').hidden=visible>0;
+});
 let modelsOffset = 0, modelsVersion=0, modelsBusy=false, detailVersion=0;
 let modelsSort = 'score';
 let detailTrigger = null;

@@ -8,7 +8,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Customize — Agent Soccer</title>
-<link href="/static/vendor/fonts/be-vietnam.css" rel="stylesheet">
 <style>
 nav,main{position:relative;z-index:1}
 .btn-logout:hover{border-color:var(--accent);color:var(--accent)}
@@ -726,13 +725,13 @@ function buildNameColor(team, containerId){
   var teamCol=team==='a' ? (current.team_a_color || CUST.team_a_color || '#3b82f6') : (current.team_b_color || CUST.team_b_color || '#ef4444');
   var html='';
   for(var i=0;i<pc;i++){
-    var n=names[i]||"";
+    var n=String(names[i]||"");
     var c=colors[i]||teamCol;
     if(!/^#[0-9a-fA-F]{6}$/.test(c)) c=teamCol;
     var label = i===0 ? 'GK' : String(i+1);
     html+='<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">';
     html+='<span style="width:22px;font-size:.7rem;color:var(--muted)">'+label+'</span>';
-    html+='<input type="text" aria-label="Team '+team.toUpperCase()+' player '+(i+1)+' name" id="pname-'+team+i+'" value="'+n.replace(/"/g,'&quot;')+'" placeholder="'+(i===0?'GK':'Player '+(i+1))+'" maxlength="20" style="flex:1;padding:6px 8px;border:1px solid var(--glass-border);border-radius:8px;font-size:.78rem">';
+    html+='<input type="text" aria-label="Team '+team.toUpperCase()+' player '+(i+1)+' name" id="pname-'+team+i+'" value="'+n.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')+'" placeholder="'+(i===0?'GK':'Player '+(i+1))+'" maxlength="20" style="flex:1;padding:6px 8px;border:1px solid var(--glass-border);border-radius:8px;font-size:.78rem">';
     html+='<input type="color" aria-label="Team '+team.toUpperCase()+' player '+(i+1)+' kit color" id="pcolor-'+team+i+'" value="'+c+'" title="Kit color" style="width:36px;height:28px;padding:0;border:1px solid var(--glass-border);border-radius:6px">';
     html+='</div>';
   }
@@ -773,9 +772,12 @@ function resetDefaults(){
     }
     updateHex(key);
   });
-  // Reset stats to default (50)
+  // Reset every roster field, including individual name/color overrides.
   ['a','b'].forEach(function(t){
     for(var i=0;i<5;i++){
+      const name=document.getElementById('pname-'+t+i), color=document.getElementById('pcolor-'+t+i);
+      if(name)name.value='';
+      if(color)color.value=getVal(t==='a'?'team_a_color':'team_b_color');
       STAT_NAMES.forEach(function(s){
         var el=document.getElementById('stat-'+t+i+'_'+s);
         if(el) el.value=50;

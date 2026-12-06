@@ -19,36 +19,43 @@
 <main class="as-main" id="as-content">
 {{ page_header('SOCIAL', 'The clubhouse', 'Keep up with friends, find a conversation, or join the server chat.') }}
 
-  <div class="tab-bar" role="tablist" aria-label="Message channels">
-    <button class="tab active" id="tab-friends" role="tab" aria-controls="panel-friends" aria-selected="true" onclick="switchTab('friends')"> Friends</button>
-    <button class="tab" id="tab-global" role="tab" aria-controls="panel-global" aria-selected="false" onclick="switchTab('global')"> Server</button>
+  <div class="tab-bar clubhouse-tabs" role="tablist" aria-label="Message channels">
+    <button class="tab active" id="tab-friends" role="tab" aria-controls="panel-friends" aria-selected="true" onclick="switchTab('friends')">{{ icon('users',20) }} Friends</button>
+    <button class="tab" id="tab-global" role="tab" aria-controls="panel-global" aria-selected="false" onclick="switchTab('global')">{{ icon('message',20) }} Server</button>
   </div>
 
   <!-- Friends panel -->
   <div id="panel-friends" role="tabpanel" aria-labelledby="tab-friends">
     <div class="msg-layout">
       <div class="msg-side">
-        <!-- Friend management (EA FC style: cap, presence, invite) -->
+        <!-- Friend management: presence and match invitations. -->
         <div class="friend-card" id="friends-card">
-          <h4>Friends <span id="friend-cap" class="badge">0/32</span> <span id="presence-summary" style="font-size:.7rem;color:var(--as-muted);margin-left:auto"></span></h4>
-          <div><label class="as-field-label" for="friend-search">Add a friend by username</label><div class="friend-add-row">
+          <div class="friends-heading"><span class="friends-heading-icon">{{ icon('users',22) }}</span><div><h2>Your team off the pitch</h2><p id="presence-summary">Find your next match together.</p></div><span id="friend-cap" class="badge">0/32</span></div>
+          <div class="friend-add"><label class="as-field-label" for="friend-search">Add a friend by username</label><div class="friend-add-row">
             <input id="friend-search" class="input" type="text" placeholder="Add by username (exact)…">
             <button class="btn-xs primary" id="add-friend-btn" onclick="addFriend()">Add</button>
           </div>
-          </div><div id="friend-list"></div>
+          </div>
+          <label class="as-field-label" for="friend-filter">Filter your friends</label>
+          <div class="club-search">{{ icon('search',18) }}<input id="friend-filter" class="input" type="search" placeholder="Name or nickname"></div>
+          <div id="friend-filter-status" class="nc-hint" role="status"></div>
+          <div id="friend-list"></div>
           <div id="friend-requests" style="margin-top:8px"></div>
           <div id="friend-recent" style="margin-top:8px"></div>
           <div id="friend-msg" class="nc-hint" role="status" aria-live="polite"></div>
         </div>
 
-        <h2 class="section-title">Conversations</h2><label class="as-field-label" for="new-chat-search">Find a player to message</label>
-        <input id="new-chat-search" class="input" type="text" placeholder="Search conversations…">
-        <div id="new-chat-results"></div>
-        <div id="conv-list"></div>
+        <section class="conversation-card" aria-labelledby="conversations-title">
+          <h2 class="section-title" id="conversations-title">{{ icon('message',20) }} Conversations</h2><label class="as-field-label" for="new-chat-search">Find a player</label>
+          <div class="club-search">{{ icon('search',18) }}<input id="new-chat-search" class="input" type="text" placeholder="Search players…"></div>
+          <div id="new-chat-results"></div>
+          <div id="conv-list"></div>
+        </section>
       </div>
-      <div class="glass-card msg-main">
+      <div class="glass-card msg-main" id="direct-messages">
+        <a class="chat-back" href="#friends-card">{{ icon('arrow',18) }} Back to friends</a>
         <div id="dm-chat-mount"></div>
-        <div class="msg-empty" id="dm-empty">Your next conversation starts here. Select a friend or search for a player.</div>
+        <div class="msg-empty" id="dm-empty"><span class="msg-empty-icon">{{ icon('message',28) }}</span><div><strong>Good games start with a hello.</strong><p>Select a friend to chat, or invite them onto the pitch.</p></div></div>
       </div>
     </div>
   </div>
@@ -76,26 +83,53 @@
     if(which==='global' && !window._globalPanel){
       window._globalPanel = new ChatPanel({mount: document.getElementById('global-chat-mount'),scope:'global',scopeId:'global',name:'Server Chat',pollMs:2500,collapsed:false});
     }
+    if(panel) panel[which==='friends'?'start':'pause']();
+    if(window._globalPanel) window._globalPanel[which==='global'?'start':'pause']();
   };
 
-  var panel=null, searchTimer=null, searchGeneration=0, friendsLoading=false, convsLoading=false, friendBusy=false;
+  var panel=null, searchTimer=null, searchGeneration=0, friendsLoading=false, convsLoading=false, friendBusy=false, friendsGeneration=0;
+  let friendsData={friends:[],requests:[],recent:[]};
+  const seenFriends=new Set();
   const request = AgentSoccerRequests.json;
+  let unreadCount=0, searchController=null;
+  function updateBadge(){
+    const count=(friendsData.requests||[]).length;
+    const badge=document.getElementById('nav-msg-badge');
+    if(badge){badge.textContent=(count?count+(unreadCount?'+':''):'')+(unreadCount||'');badge.style.display=count||unreadCount?'inline-block':'none';}
+  }
   const jsonBody = body => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   async function friendAction(work, message='Updated') {
     if(friendBusy) return;
     friendBusy=true;
-    const buttons=[...document.querySelectorAll('#friends-card button')].map(b=>[b,b.disabled]);
+    ++friendsGeneration;friendsLoading=false;
+    const buttons=[...document.querySelectorAll('#friends-card button, #new-chat-results button')].map(b=>[b,b.disabled]);
     buttons.forEach(([b])=>b.disabled=true);
     const status=document.getElementById('friend-msg'); status.textContent='Saving...';
     try {const result=await work(); status.textContent=typeof message==='function'?message(result):message;}
     catch(error){status.textContent=error.message;}
-    finally {friendBusy=false;buttons.forEach(([b,disabled])=>b.disabled=disabled);await loadFriends();}
+    finally {
+      friendBusy=false;
+      buttons.forEach(([b,disabled])=>b.disabled=disabled);
+      // Filtering can replace controls while a write is pending. Restore those too.
+      renderFriends(friendsData.friends||[],friendsData.requests||[],friendsData.recent||[]);
+      document.querySelectorAll('#new-chat-results button').forEach(b=>b.disabled=false);
+      await loadFriends();
+    }
   }
   function messagePlayer(uid,name){
     document.getElementById('dm-empty').style.display='none';
     if(!panel) panel=new ChatPanel({mount:document.getElementById('dm-chat-mount'),scope:'dm',withUid:uid,name,pollMs:2500,collapsed:false});
     else panel.setRecipient(uid,name);
+    revealChat();
     loadConvs();
+  }
+  function revealChat(){
+    const chat=document.getElementById('direct-messages');
+    chat.classList.add('has-chat');
+    if(matchMedia('(max-width:760px)').matches) {
+      const motion=document.documentElement.classList.contains('as-motion-enabled')&&!matchMedia('(prefers-reduced-motion:reduce)').matches;
+      chat.scrollIntoView({block:'start',behavior:motion?'smooth':'instant'});
+    }
   }
   function fmtTime(ts){var d=new Date(typeof ts==='string'?ts:(ts||0)*1000);if(isNaN(d.getTime()))return'';var now=new Date();var sameDay=d.toDateString()===now.toDateString();var t=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return sameDay?t:d.toLocaleDateString([],{month:'short',day:'numeric'})+' '+t;}
   function renderConvs(convs){
@@ -112,18 +146,23 @@
       list.appendChild(item);
     });
   }
-  async function loadConvs(){
+  async function loadConvs(signal){
     if(convsLoading) return;
     convsLoading=true;
-    try {const d=await request('/chat/conversations');renderConvs(d.conversations||[]);}
-    catch(error){document.getElementById('friend-msg').textContent=error.message;}
+    try {
+      const d=await request('/chat/conversations',{signal});
+      if(signal?.aborted)return;
+      renderConvs(d.conversations||[]);
+      unreadCount=(d.conversations||[]).reduce((s,c)=>s+(c.unread||0),0);updateBadge();
+    }
+    catch(error){if(signal?.aborted)return;document.getElementById('friend-msg').textContent=error.message;if(signal)throw error;}
     finally {convsLoading=false;}
   }
   function selectConversation(c){
     var empty=document.getElementById('dm-empty');
     if(empty) empty.style.display='none';
     if(!panel){panel=new ChatPanel({mount:document.getElementById('dm-chat-mount'),scope:'dm',name:c.other_name||'Messages',pollMs:2500,collapsed:false});}
-    panel.setConversation(c.conv_id,c.other_name||'Messages',c.other_uid);loadConvs();
+    panel.setConversation(c.conv_id,c.other_name||'Messages',c.other_uid);revealChat();loadConvs();
   }
 
   // ---- Friends (persistent + presence + invite + recent) ----
@@ -133,37 +172,40 @@
     if(last){var mins=Math.floor((Date.now()/1000-last)/60); if(mins<60) return mins<=2?'Just now':mins+'m ago'; return Math.floor(mins/60)+'h ago';}
     return 'Offline';
   }
-  async function loadFriends(){
+  async function loadFriends(signal){
     if(friendsLoading || friendBusy) return;
-    friendsLoading=true;
-    return request('/api/friends').then(d=>{
+    const token=friendsLoading={}, generation=friendsGeneration;
+    return request('/api/friends',{signal}).then(d=>{
+      if(signal?.aborted||generation!==friendsGeneration)return;
+      friendsData=d;
       var cap=document.getElementById('friend-cap');
       if(cap) cap.textContent=(d.friends||[]).length+'/'+(d.cap||32);
       var online=(d.friends||[]).filter(x=>x.presence==='online').length;
       var ingame=(d.friends||[]).filter(x=>x.presence==='in_match').length;
       var ps=document.getElementById('presence-summary');
-      if(ps) ps.textContent=[online?online+' online':'',ingame?ingame+' in match':''].filter(Boolean).join(' / ');
+      if(ps) ps.textContent=[online?online+' online':'',ingame?ingame+' in match':''].filter(Boolean).join(' · ')||'Find your next match together.';
       renderFriends(d.friends||[], d.requests||[], d.recent||[]);
       // nav + title badges
       var reqCount=(d.requests||[]).length;
       document.title = reqCount ? '('+reqCount+') Messages — Agent Soccer' : 'Messages — Agent Soccer';
-      var nb=document.getElementById('nav-msg-badge');
-      if(nb){ if(reqCount){ nb.textContent=reqCount; nb.style.display='inline-block'; } else nb.style.display='none'; }
-      // also unread DM badge (best-effort)
-      request('/chat/conversations').then(cd=>{
-        var unread=(cd.conversations||[]).reduce((s,c)=>s+(c.unread||0),0);
-        if(nb && unread){ nb.textContent=(reqCount?reqCount+'+':'')+(unread? unread:''); nb.style.display='inline-block'; }
-      }).catch(()=>{});
-    }).catch(error=>{document.getElementById('friend-msg').textContent=error.message;}).finally(()=>{friendsLoading=false;});
+      updateBadge();
+    }).catch(error=>{if(signal?.aborted)return;if(generation===friendsGeneration)document.getElementById('friend-msg').textContent=error.message;if(signal)throw error;}).finally(()=>{if(friendsLoading===token)friendsLoading=false;});
   }
   function renderFriends(friends, requests, recent){
+    const focused=document.activeElement?.dataset.friendKey;
+    const total=friends.length, query=document.getElementById('friend-filter').value.trim().toLocaleLowerCase();
+    friends=friends.filter(f=>[f.username,f.nickname].some(value=>String(value||'').toLocaleLowerCase().includes(query)));
+    document.getElementById('friend-filter-status').textContent=query?friends.length+' of '+total+' friends':'';
     var list=document.getElementById('friend-list'); list.innerHTML='';
-    if(!friends.length){var h=document.createElement('div');h.className='nc-hint';h.textContent='No friends yet. Add by exact username above.';list.appendChild(h);} 
-    else friends.forEach(function(f){
-      var row=document.createElement('div'); row.className='friend-item';
-      var dot=document.createElement('span'); dot.className='dot '+(f.presence||'offline'); row.appendChild(dot);
-      var name=document.createElement('div'); name.className='friend-name'; name.textContent=f.nickname||f.username; name.title=f.nickname?f.username+' ('+f.nickname+')':f.username; row.appendChild(name);
-      var meta=document.createElement('span'); meta.className='friend-meta'; meta.textContent=presenceLabel(f.presence, f.last_seen); row.appendChild(meta);
+    if(!friends.length){var h=document.createElement('div');h.className='nc-hint';h.textContent=total?'No friends match your filter.':'No friends yet. Add by exact username above.';list.appendChild(h);}
+    else friends.forEach(function(f,index){
+      var row=document.createElement('div'); row.className='friend-item friend-person'+(f.favorite?' is-favorite':'');
+      if(!seenFriends.has(f.uid)){row.classList.add('is-new-friend');row.style.setProperty('--friend-order',Math.min(index,4));seenFriends.add(f.uid);}
+      var avatar=document.createElement('span');avatar.className='friend-avatar';avatar.setAttribute('aria-hidden','true');avatar.textContent=Array.from(String(f.nickname||f.username||'P').trim())[0]?.toLocaleUpperCase()||'P';
+      var dot=document.createElement('span'); dot.className='dot '+(f.presence||'offline');avatar.appendChild(dot);row.appendChild(avatar);
+      var identity=document.createElement('div');identity.className='friend-identity';
+      var name=document.createElement('div'); name.className='friend-name'; name.textContent=f.nickname||f.username; name.title=f.nickname?f.username+' ('+f.nickname+')':f.username; identity.appendChild(name);
+      var meta=document.createElement('span'); meta.className='friend-meta'; meta.textContent=presenceLabel(f.presence, f.last_seen);identity.appendChild(meta);row.appendChild(identity);
       var acts=document.createElement('div'); acts.className='friend-actions';
       var favBtn=document.createElement('button'); favBtn.className='btn-xs'; favBtn.textContent=f.favorite?'Fav*': 'Fav'; favBtn.title=f.favorite?'Unfavorite':'Favorite (pin to top)'; favBtn.onclick=()=>friendAction(()=>request('/api/friends/'+encodeURIComponent(f.uid),{...jsonBody({favorite:!f.favorite}),method:'PATCH'}));
       var nickBtn=document.createElement('button'); nickBtn.className='btn-xs'; nickBtn.textContent='Edit'; nickBtn.title='Edit nickname'; nickBtn.onclick=()=>{const value=prompt('Nickname (empty to clear, max 24):',f.nickname||'');if(value===null)return;friendAction(()=>request('/api/friends/'+encodeURIComponent(f.uid),{...jsonBody({nickname:value}),method:'PATCH'}));};
@@ -171,7 +213,11 @@
       var invBtn=document.createElement('button'); invBtn.className='btn-xs primary'; invBtn.textContent='Invite'; invBtn.disabled=(f.presence==='in_match'); invBtn.title=f.presence==='in_match'?'In match':'Invite to lobby (optional password via prompt)'; invBtn.onclick=()=>{const password=prompt('Password for room? Leave empty for open:','');if(password===null)return;friendAction(()=>request('/api/friends/invite-match',jsonBody({friend_uid:f.uid,password})), 'Invite sent to '+f.username);};
       var blockBtn=document.createElement('button'); blockBtn.className='btn-xs'; blockBtn.textContent='Block'; blockBtn.title='Block'; blockBtn.onclick=()=>{if(!confirm('Block '+f.username+' and remove as a friend?'))return;friendAction(async()=>{await request('/chat/block',jsonBody({user_id:f.uid}));try{await request('/api/friends/'+encodeURIComponent(f.uid),{method:'DELETE'});}catch(error){throw new Error('User blocked, but friend removal failed. '+error.message);}},'User blocked and removed');};
       var rmBtn=document.createElement('button'); rmBtn.className='btn-xs'; rmBtn.textContent='×'; rmBtn.title='Remove'; rmBtn.setAttribute('aria-label','Remove '+f.username+' from friends'); rmBtn.onclick=()=>{if(confirm('Remove '+f.username+'?'))friendAction(()=>request('/api/friends/'+encodeURIComponent(f.uid),{method:'DELETE'}),'Friend removed');};
-      acts.appendChild(favBtn); acts.appendChild(nickBtn); acts.appendChild(chatBtn); acts.appendChild(invBtn); acts.appendChild(blockBtn); acts.appendChild(rmBtn); row.appendChild(acts);
+      [favBtn,nickBtn,chatBtn,invBtn,blockBtn,rmBtn].forEach((button,index)=>button.dataset.friendKey=f.uid+':'+index);
+      favBtn.classList.add('friend-favorite');favBtn.setAttribute('aria-pressed',String(!!f.favorite));
+      chatBtn.classList.add('friend-chat');invBtn.classList.add('friend-invite');
+      blockBtn.classList.add('friend-secondary');rmBtn.classList.add('friend-remove');
+      acts.appendChild(chatBtn);acts.appendChild(invBtn);acts.appendChild(favBtn);acts.appendChild(nickBtn);acts.appendChild(blockBtn);acts.appendChild(rmBtn);row.appendChild(acts);
       list.appendChild(row);
     });
     var rqBox=document.getElementById('friend-requests'); rqBox.innerHTML='';
@@ -182,6 +228,7 @@
         var n=document.createElement('div'); n.className='friend-name'; n.textContent=r.from_username; row.appendChild(n);
         var acc=document.createElement('button'); acc.className='btn-xs primary'; acc.textContent='Accept'; acc.onclick=()=>friendAction(()=>request('/api/friends/accept/'+encodeURIComponent(r.id),{method:'POST'}),'Request accepted');
         var dec=document.createElement('button'); dec.className='btn-xs'; dec.textContent='Decline'; dec.onclick=()=>friendAction(()=>request('/api/friends/decline/'+encodeURIComponent(r.id),{method:'POST'}),'Request declined');
+        acc.dataset.friendKey=r.id+':accept';dec.dataset.friendKey=r.id+':decline';
         row.appendChild(acc); row.appendChild(dec); rqBox.appendChild(row);
       });
     }
@@ -192,10 +239,13 @@
         var row=document.createElement('div'); row.className='friend-item';
         var n=document.createElement('div'); n.className='friend-name'; n.textContent=r.username||r.uid.slice(0,8); row.appendChild(n);
         var add=document.createElement('button'); add.className='btn-xs primary'; add.textContent='Add'; add.onclick=()=>friendAction(()=>request('/api/friends/request',jsonBody({username:r.username})),'Request sent');
-        row.appendChild(add); recBox.appendChild(row);
+        add.dataset.friendKey=r.uid+':add';row.appendChild(add); recBox.appendChild(row);
       });
     }
+    if(friendBusy)document.querySelectorAll('#friends-card button').forEach(b=>b.disabled=true);
+    if(focused)[...document.querySelectorAll('[data-friend-key]')].find(b=>b.dataset.friendKey===focused)?.focus({preventScroll:true});
   }
+  document.getElementById('friend-filter').addEventListener('input',()=>renderFriends(friendsData.friends||[],friendsData.requests||[],friendsData.recent||[]));
   window.addFriend=function(){
     const input=document.getElementById('friend-search'), username=input.value.trim();
     if(!username)return;
@@ -203,35 +253,39 @@
   };
   document.getElementById('friend-search')?.addEventListener('keydown', e=>{ if(e.key==='Enter') addFriend(); });
 
-  loadFriends(); loadConvs();
-  setInterval(loadFriends, 15000);
-  setInterval(()=>fetch('/api/friends/heartbeat',{method:'POST'}).catch(()=>{}), 45000);
+  AgentSoccerRequests.poll(loadFriends,{intervalMs:15000}).start();
+  AgentSoccerRequests.poll(loadConvs,{intervalMs:15000}).start();
+  AgentSoccerRequests.poll(signal=>request('/api/friends/heartbeat',{method:'POST',signal}),{intervalMs:45000,maxDelayMs:180000}).start();
 
   var searchInput=document.getElementById('new-chat-search');
   searchInput.addEventListener('input',function(){
     clearTimeout(searchTimer);
+    searchController?.abort();
     const generation=++searchGeneration;
     var q=searchInput.value.trim();
     if(q.length<2){document.getElementById('new-chat-results').innerHTML='';return;}
     searchTimer=setTimeout(function(){
-      request('/online/invite/search?q='+encodeURIComponent(q)).then(users=>{
+      searchController=new AbortController();
+      request('/online/invite/search?q='+encodeURIComponent(q),{signal:searchController.signal}).then(users=>{
         if(generation!==searchGeneration)return;
         var box=document.getElementById('new-chat-results');box.innerHTML='';
+        if(!users.length)box.textContent='No players found.';
         (users||[]).slice(0,6).forEach(function(u){
-          var item=document.createElement('button');item.type='button';item.className='nc-item';item.textContent=u.username;item.title='Message '+u.username+' (friends only)';
+          const row=document.createElement('div');row.className='friend-item';
+          const name=document.createElement('span');name.className='friend-name';name.textContent=u.username;
+          const item=document.createElement('button');item.type='button';item.className='btn-xs primary';
+          item.disabled=friendBusy;
+          const isFriend=(friendsData.friends||[]).some(f=>f.uid===u.id);
+          item.textContent=isFriend?'Message':'Add friend';item.setAttribute('aria-label',item.textContent+' '+u.username);
           item.addEventListener('click',function(){
-            ++searchGeneration;box.innerHTML='';searchInput.value='';
-            var empty=document.getElementById('dm-empty');if(empty)empty.style.display='none';
-            if(!panel){panel=new ChatPanel({mount:document.getElementById('dm-chat-mount'),scope:'dm',withUid:u.id,name:u.username,pollMs:2500,collapsed:false});}
-            else panel.setRecipient(u.id,u.username);
-            loadConvs();
+            if(isFriend){++searchGeneration;box.replaceChildren();searchInput.value='';messagePlayer(u.id,u.username);}
+            else friendAction(()=>request('/api/friends/request',jsonBody({username:u.username})),'Request sent to '+u.username);
           });
-          box.appendChild(item);
+          row.append(name,item);box.append(row);
         });
       }).catch(error=>{if(generation===searchGeneration)document.getElementById('new-chat-results').textContent=error.message;});
     },350);
   });
-  setInterval(loadConvs,15000);
 })();
 </script>
 <script src="/static/js/ui/feedback.js"></script>

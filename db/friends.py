@@ -36,6 +36,15 @@ def _mem_get_friends(uid: str) -> list[dict]:
 
 def _mem_set_friends(uid: str, lst: list[dict]) -> None:
     _MEM_FRIENDS[uid] = [dict(x) for x in lst]
+    # Local and legacy readers must observe the same list after every write.
+    try:
+        _r().setex(f"friends:{uid}", 30 * 86400, json.dumps(lst))
+    except Exception:
+        pass
+
+
+def _ordered_friends(rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=lambda row: not bool(row.get("favorite")))
 
 # ----- presence -----
 def set_presence(uid: str, status: str, room_id: str | None = None) -> None:
@@ -129,10 +138,10 @@ def list_friends(uid: str) -> list[dict]:
         try:
             raw = _r().get(f"friends:{uid}")
             if raw:
-                return json.loads(raw)
+                return _ordered_friends(json.loads(raw))
         except Exception:
             pass
-        return _mem_get_friends(uid)
+        return _ordered_friends(_mem_get_friends(uid))
     try:
         rows = svc.table("friends").select("friend_id,since,nickname,favorite").eq("user_id", uid).execute().data or []
         # hydrate usernames
@@ -146,7 +155,7 @@ def list_friends(uid: str) -> list[dict]:
             p = pmap.get(r["friend_id"], {})
             out.append({"uid": r["friend_id"], "username": p.get("username") or "Player", "avatar_url": p.get("avatar_url"), "since": r["since"], "nickname": r.get("nickname"), "favorite": bool(r.get("favorite"))})
         # favorites first
-        out.sort(key=lambda x: (not x.get("favorite"), x.get("since") or ""))
+        out.sort(key=lambda x: (not x.get("favorite"), str(x.get("since") or "")))
         return out
     except Exception:
         return _mem_get_friends(uid)
@@ -193,7 +202,7 @@ def add_friend_pair(a_uid: str, a_name: str, b_uid: str, b_name: str) -> None:
     svc = _svc()
     if not svc or _is_dev_uid(a_uid) or _is_dev_uid(b_uid):
         for uid, other_uid, other_name in [(a_uid, b_uid, b_name), (b_uid, a_uid, a_name)]:
-            lst = _mem_get_friends(uid)
+            lst = list_friends(uid)
             if not any(f["uid"] == other_uid for f in lst):
                 lst.append({"uid": other_uid, "username": other_name, "since": ts})
                 _mem_set_friends(uid, lst)
@@ -219,7 +228,7 @@ def remove_friend_pair(a_uid: str, b_uid: str) -> None:
     svc = _svc()
     if not svc or _is_dev_uid(a_uid) or _is_dev_uid(b_uid):
         for uid, other in [(a_uid, b_uid), (b_uid, a_uid)]:
-            _mem_set_friends(uid, [f for f in _mem_get_friends(uid) if f["uid"] != other])
+            _mem_set_friends(uid, [f for f in list_friends(uid) if f["uid"] != other])
         return
     for uid, fid in [(a_uid, b_uid), (b_uid, a_uid)]:
         try:
@@ -239,30 +248,26 @@ def update_friend(uid: str, friend_id: str, nickname: str | None = None, favorit
     """Update nickname/favorite for a friend row. Returns updated row dict or None if not friends."""
     if not are_friends(uid, friend_id):
         return None
-    if nickname is not None:
+    nickname_set = nickname is not None
+    if nickname_set:
         nickname = nickname.strip()[:24]
         if nickname == "":
             nickname = None
     svc = _svc()
     if not svc or _is_dev_uid(uid):
-        lst = _mem_get_friends(uid)
+        lst = list_friends(uid)
         for f in lst:
             if f["uid"] == friend_id:
-                if nickname is not None:
+                if nickname_set:
                     f["nickname"] = nickname
                 if favorite is not None:
                     f["favorite"] = bool(favorite)
                 _mem_set_friends(uid, lst)
-                # keep Redis cache in sync
-                try:
-                    _r().setex(f"friends:{uid}", 30*86400, json.dumps(lst))
-                except Exception:
-                    pass
                 return f
         return None
     # Supabase path
     patch: dict = {}
-    if nickname is not None:
+    if nickname_set:
         patch["nickname"] = nickname
     if favorite is not None:
         patch["favorite"] = bool(favorite)
@@ -277,7 +282,7 @@ def update_friend(uid: str, friend_id: str, nickname: str | None = None, favorit
                 lst = json.loads(raw)
                 for x in lst:
                     if x.get("uid") == friend_id:
-                        if nickname is not None:
+                        if nickname_set:
                             x["nickname"] = nickname
                         if favorite is not None:
                             x["favorite"] = bool(favorite)

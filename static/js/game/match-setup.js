@@ -196,9 +196,8 @@ export function createMatchSetup({getState, getOnline, blockedReason, onStart, c
     if (loading||catalog.length) return;
     loading=true;error='';sync();
     try {
-      const response=await fetch('/match_setup');
-      const data=await response.json();
-      if(!response.ok||!Array.isArray(data.formations)||!data.formations.length)throw new Error('Could not load formations. Try again.');
+      const data=await window.AgentSoccerRequests.json('/match_setup',{timeoutMs:10000});
+      if(!Array.isArray(data.formations)||!data.formations.length)throw new Error('Could not load formations. Try again.');
       catalog=data.formations;
     }catch(failure){error='Could not load formations. Try again.';}
     finally{loading=false;sync();}

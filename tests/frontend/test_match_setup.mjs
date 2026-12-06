@@ -28,11 +28,11 @@ function harness(t, overrides={}) {
   const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
   const globals={document:{getElementById:id=>nodes[id],querySelector:()=>new Element(),
     createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)},
-    fetch:async()=>({ok:true,json:async()=>({
+    window:{AgentSoccerRequests:{json:async()=>({
       sports:[{id:'soccer',name:'Soccer'}],
       formations:[{id:'2-1-1',name:'Balanced',description:'Balanced lineup',
         positions:[{number:1,role:'goalkeeper',x:.062,y:.5}]}],
-    })})};
+    })}}};
   const originals=new Map(Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
   for(const [key,value] of Object.entries(globals))Object.defineProperty(globalThis,key,{value,configurable:true,writable:true});
   t.after(()=>{for(const [key,descriptor] of originals){

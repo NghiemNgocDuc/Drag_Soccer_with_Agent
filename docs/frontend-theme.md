@@ -139,3 +139,27 @@ side-feature, dialog and online reliability harnesses, and all 118 frontend
 JavaScript tests passed (including the 6 request-helper tests). `git diff --check`
 reported no whitespace errors. Browser captures include the clan page at both
 desktop and mobile widths; user-controlled member text remained literal.
+
+### Player and friend list review
+
+Friends can be filtered by username or nickname. Favorites stay at the top,
+empty nickname edits clear the alias, and local/legacy cached removals survive
+reloads. Exact-name requests no longer match partial usernames, and nickname
+and favorite writes reject malformed field types. Refreshes preserve keyboard
+focus and ignore reads started before a mutation. Controls recover even when
+filtering replaces them during a failed write. Long names wrap on mobile.
+
+Player standings have a name filter with match counts and an empty result state;
+filtering preserves original rank numbers. The roster editor preserves literal
+entities in player names. Reset to Defaults clears names and restores kit colors
+and stats for both squads; changes persist only after Save All Settings.
+
+Run `python tools/browser/verify_player_lists.py` for local friend acceptance,
+decline, search, favorite, nickname and removal flows; stale/failed requests;
+standings filtering; and roster save/reset. The verifier uses isolated accounts
+and storage, fixtures chat reads, and checks 1280px and 375px layouts. Production
+Supabase and Redis availability are outside this local verification.
+
+Validation: 1,438 backend tests passed (4 skipped), plus 34 player-list,
+51 social-page and 84 workshop browser checks. No uncaught browser exceptions
+or whitespace errors were reported.

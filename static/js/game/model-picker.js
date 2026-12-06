@@ -88,9 +88,7 @@ export function createModelPicker({onChoose, onApplied = () => {}}) {
     loadError = false;
     loading = (async () => {
       try {
-        const response = await fetch('/models');
-        if (!response.ok) throw new Error('Catalog unavailable');
-        const data = await response.json();
+        const data = await window.AgentSoccerRequests.json('/models', {timeoutMs: 10000});
         if (!Array.isArray(data)) throw new Error('Invalid catalog');
         models = data.filter(m => m && typeof m.id === 'string' && typeof m.name === 'string');
         select.replaceChildren();

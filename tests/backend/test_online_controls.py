@@ -75,6 +75,81 @@ def fake_kick(game, index, angle, power, is_a):
     return [dict(game["ball"])], None, "Kick", None, None
 
 
+def test_poll_omits_undo_snapshots_without_losing_match_data(online):
+    """Repeated polls must not retransmit 30 complete historical rosters."""
+    from game.session import push_snapshot
+
+    rid = online["room"]({"player_count": 5})
+    room = appmod._get_room(rid)
+    game = room["game"]
+    for index in range(30):
+        push_snapshot(game)
+        game["move_history"].append({"desc": f"Kick {index}", "player": "A",
+                                     "player_idx": 4, "angle": 10, "power": 80, "scored": None})
+    game["_private_future_state"] = {"internal": True}
+    game["history"] = [{"legacy_server_snapshot": True}]
+    room["move_count"] = game["kick_count"] = 30
+    appmod._save_room(rid, room)
+    before = copy.deepcopy(room)
+
+    response = online["a"].get(f"/online/{rid}/state?since_kick=30")
+    assert response.status_code == 200
+    data = response.get_json()
+    public = data["game"]
+    for key in ("snapshots", "history", "_private_future_state", "_finalized"):
+        assert key not in public
+    for key in ("ball", "players_a", "players_b", "move_history", "referee", "formation_a"):
+        assert public[key] == before["game"][key]
+    assert public["online_move_count"] == data["move_count"] == 30
+    assert public["clock_running"]
+    assert appmod._get_room(rid) == before
+    # Identical JSON encoding measures projection savings, not compression.
+    original_bytes = len(json.dumps(before["game"], separators=(",", ":")))
+    public_bytes = len(json.dumps(public, separators=(",", ":")))
+    assert public_bytes < original_bytes * .35
+
+
+def test_move_and_leave_keep_results_without_serializing_snapshots(online, monkeypatch):
+    rid = online["room"]()
+    monkeypatch.setattr(appmod, "apply_kick", fake_kick)
+    moved = online["a"].post(f"/online/{rid}/move", json={"expected_move_count": 0, "power": 0})
+    assert moved.status_code == 200
+    data = moved.get_json()
+    assert data["move_result"]["trajectory"]
+    assert data["move_count"] == data["game"]["online_move_count"] == 1
+    assert "snapshots" not in data["game"]
+    stored = appmod._get_room(rid)
+    assert len(stored["game"]["snapshots"]) == 1
+    polled = online["b"].get(f"/online/{rid}/state?since_kick=0").get_json()
+    assert polled["moves"][0] == data["move_result"]
+    initial = online["b"].get(f"/online/{rid}/state?since_kick=-1").get_json()
+    assert initial["moves"] == [] and "last_move" not in initial
+    assert initial["move_count"] == 1
+    assert initial["game"]["players_a"] == data["game"]["players_a"]
+    assert initial["game"]["ball"] == data["game"]["ball"]
+    left = online["a"].post(f"/online/{rid}/leave", json={}).get_json()
+    assert left["game"]["termination"] == "forfeit"
+    assert left["game"]["forfeited_by"] == "a"
+    assert left["game"]["winner"] == "B"
+    assert "snapshots" not in left["game"]
+
+
+def test_public_state_retains_legacy_replay_and_has_no_side_effects(monkeypatch):
+    from game.session import new_game_state
+
+    state = new_game_state()
+    state.update(game_over=True, winner="A", _finalized=False)
+    state["move_history"] = [{"desc": "Legacy goal", "trajectory": [{"x": 0, "y": 1}], "scored": "A"}]
+    before = copy.deepcopy(state)
+    monkeypatch.setattr(appmod, "_persist_result", lambda *_: pytest.fail("Public serialization persisted a result"))
+    monkeypatch.setattr(appmod, "_ach_toasts", lambda: pytest.fail("Public serialization consumed achievements"))
+    result = appmod._public_game_state(state)
+    assert result["move_history"] == before["move_history"]
+    assert state == before
+    assert "achievements" not in result
+    assert "_finalized" not in result
+
+
 @pytest.mark.parametrize("payload", [[1], "bad", {"player_count": 0}, {"player_count": 12},
                                     {"player_count": True}, {"password": "x" * 33}, {"password": [1]}])
 def test_create_rejects_invalid_requests(online, payload):

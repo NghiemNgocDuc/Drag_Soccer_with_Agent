@@ -38,7 +38,6 @@
   const list = document.getElementById('match-list');
   const empty = document.getElementById('match-empty');
   const countEl = document.getElementById('live-count');
-  let inFlight = false;
 
   function fmtElapsed(ts) {
     if (!ts) return 'in progress';
@@ -54,13 +53,13 @@
     return d.innerHTML;
   }
 
-  async function refresh() {
-    if (inFlight) return;
-    inFlight = true;
+  async function refresh(signal) {
     try {
-      const data = await AgentSoccerRequests.json('/api/spectate/active');
+      const data = await AgentSoccerRequests.json('/api/spectate/active', {signal, cache:'no-store'});
+      if (signal.aborted) return;
       document.getElementById('live-error').hidden=true;
-      const matches = data.matches || [];
+      if (!Array.isArray(data.matches)) throw new Error('Could not read live matches.');
+      const matches = data.matches;
       countEl.textContent = matches.length + ' live';
       document.getElementById('list-spinner').style.display = 'none';
       list.innerHTML = '';
@@ -86,17 +85,15 @@
         list.appendChild(row);
       });
     } catch (e) {
+      if (signal.aborted) return;
       document.getElementById('list-spinner').style.display='none';
       document.getElementById('live-error').hidden=false;
       document.getElementById('live-error').textContent=e.message+' Reconnecting automatically.';
-      /* transient — retry next tick */
-    } finally {
-      inFlight = false;
+      throw e;
     }
   }
 
-  refresh();
-  setInterval(refresh, 5000);
+  AgentSoccerRequests.poll(refresh, {intervalMs:5000, maxDelayMs:30000}).start();
 
 
 })();

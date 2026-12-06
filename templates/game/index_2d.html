@@ -8,7 +8,6 @@
 <link rel="stylesheet" href="/static/css/design-system.css">
 <link rel="stylesheet" href="/static/css/style.css">
 <style>
-@import url('/static/vendor/fonts/space-grotesk.css');
 
 .canvas-wrap{
   border-radius:22px;overflow:hidden;
@@ -30,6 +29,7 @@
 }
 .sound-btn:hover{background:rgba(255,255,255,.45);transform:scale(1.1)}
 #captain-hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;display:none;padding:6px 10px;border:1px solid rgba(255,255,255,.55);border-radius:999px;background:rgba(2,6,23,.72);color:#fff;font-size:.72rem;font-weight:700;pointer-events:none}
+#match-load-notice[hidden],#match-load-retry[hidden]{display:none!important}
 .squad-role-guide{margin:0 0 16px;color:#334155}
 .squad-role-guide h3{margin:0 0 8px;font-size:.75rem;font-weight:700;color:#475569}
 .squad-role-list{display:flex;flex-wrap:wrap;gap:6px 8px;list-style:none;margin:0;padding:0}
@@ -100,6 +100,10 @@ body.as-app.as-game :is(#voice-btn,#voice-panel){position:static;inset:auto;tran
 {{ app_nav('play') }}
 <main class="as-main" id="as-content">
   {{ page_header('Match centre','Read the pitch. Make your move.','Five-a-side soccer, with every kick resolved by physics.','/customize','Build your squad') }}
+  <div id="match-load-notice" hidden>
+    <p id="match-load-status" role="status" aria-live="polite"></p>
+    <button id="match-load-retry" class="btn btn-ghost" type="button" hidden>Load match again</button>
+  </div>
   <div id="online-bar" style="display:none">
     <span id="online-match-label"></span>
     <div class="online-connection"><span id="online-connection-status" role="status" aria-live="polite">Connecting…</span><button id="online-retry-btn" class="btn btn-ghost btn-sm" type="button" onclick="retryOnlineConnection()" hidden>Reconnect</button></div>
@@ -1999,9 +2003,7 @@ async function refreshMatchPeriod(){
   clockRefreshing=true;
   const run=beginLocalTurn();isAnimating=true;syncInputs();
   try{
-    const response=await fetch('/state',{signal:run.signal});
-    if(!response.ok)throw new Error('Could not update match clock. Retrying.');
-    const data=await response.json();
+    const data=await AgentSoccerRequests.json('/state',{signal:run.signal,timeoutMs:12000});
     if(!run.current())return;
     LOCAL_TURN.pending=null;
     await displayMove({...data,period_changed:true},'move_result',null,{current:run.current});
@@ -2366,10 +2368,8 @@ async function changeLocalMatch(url, body, { refresh = false, clearLog = false }
   try {
     let data = await requestMoveState(url, body, run);
     if (refresh) {
-      const response = await fetch('/state', { signal: run.signal });
-      data = await response.json();
+      data = await AgentSoccerRequests.json('/state', { signal: run.signal, timeoutMs:12000 });
       if (!run.current()) throw new DOMException('Match changed', 'AbortError');
-      if (!response.ok || data.error) throw new Error(data.error || 'Could not load the match. Try again.');
       AW.handle(data);
     }
     if (!run.current()) return;
@@ -2411,15 +2411,52 @@ function setOverlay(show, text) {
   if (show) document.getElementById('overlay-text').textContent = text || 'AI thinking…';
 }
 
-//  Init
-(async () => {
-  try{
-    const cust=await fetch('/api/customization').then(r=>r.json());
-    pitch.setTheme(cust);
+// Cosmetics never hold up state, setup, or room joins. A late account response
+// must not replace the authoritative colors of an online match.
+void window.AgentSoccerRequests.json('/api/customization',{timeoutMs:5000}).then(cust=>{
+  if(!ONLINE.active){
     if(cust.team_a_color)CUST_TEAM_A=cust.team_a_color;
     if(cust.team_b_color)CUST_TEAM_B=cust.team_b_color;
-  }catch(_){}
+  }
+  pitch.setTheme({...cust,team_a_color:CUST_TEAM_A,team_b_color:CUST_TEAM_B});
+}).catch(()=>{});
 
+let bootLoading=false, bootResetAttempted=false;
+async function loadLocalMatch(reset=false){
+  if(bootLoading||ONLINE.active)return;
+  const onlineGeneration=ONLINE.generation, localGeneration=LOCAL_TURN.generation;
+  const current=()=>!ONLINE.active&&ONLINE.generation===onlineGeneration&&LOCAL_TURN.generation===localGeneration;
+  const notice=document.getElementById('match-load-notice'),status=document.getElementById('match-load-status'),retry=document.getElementById('match-load-retry');
+  bootLoading=true;notice.hidden=false;retry.hidden=true;status.textContent='Loading match…';
+  const resetOnce=async()=>{
+    // If the response is lost, recovery reads the resulting state; it never
+    // automatically repeats a reset which may already have committed.
+    bootResetAttempted=true;
+    return window.AgentSoccerRequests.json('/reset',{timeoutMs:12000,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({player_count:5})});
+  };
+  try{
+    if(reset){
+      const url=new URL(location.href);url.searchParams.delete('new');
+      history.replaceState(null,'',url.pathname+url.search+url.hash);
+      await resetOnce();
+      if(!current())return;
+    }
+    let data=await window.AgentSoccerRequests.json('/state',{timeoutMs:12000});
+    if(!current())return;
+    if(data.player_count!==5&&!bootResetAttempted){data=await resetOnce();if(!current())return;}
+    if(!data.ball||!Array.isArray(data.players_a)||!Array.isArray(data.players_b))throw new Error('The match response is incomplete. Please try loading it again.');
+    AW.handle(data);
+    document.getElementById('mode-select').value=data.game_mode||'hvai';
+    gameState=data;rebuildPlayers();updateBall(data.ball.x,data.ball.y,data.ball.z||0);updateHUD(data);
+    notice.hidden=true;
+  }catch(error){
+    if(current()){status.textContent='Could not load your match. '+error.message;retry.hidden=false;}
+  }finally{bootLoading=false;if(!current())notice.hidden=true;}
+}
+document.getElementById('match-load-retry').addEventListener('click',()=>void loadLocalMatch());
+
+// Init
+(async () => {
   void modelPicker.load();
   const rawRoom = new URLSearchParams(location.search).get('room');
   const urlRoom = parseRoomCode(rawRoom, location.origin);
@@ -2439,22 +2476,7 @@ function setOverlay(show, text) {
     return;
   }
 
-  if (new URLSearchParams(location.search).get('new') === '1') {
-    await fetch('/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ player_count: 5 }) });
-    history.replaceState(null, '', '/play3d');
-  }
-  let data = await fetch('/state').then(r => r.json());
-  if (data.player_count !== 5) {
-    data = await fetch('/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ player_count: 5 }) }).then(r => r.json());
-  }
-  AW.handle(data);
-  document.getElementById('mode-select').value = data.game_mode || 'hvai';
-  gameState = data;
-  rebuildPlayers();
-  updateBall(data.ball.x, data.ball.y, data.ball.z || 0);
-  updateHUD(data);
-
-  await modelPicker.load();
+  await loadLocalMatch(new URLSearchParams(location.search).get('new')==='1');
 })();
 </script>
 </body>

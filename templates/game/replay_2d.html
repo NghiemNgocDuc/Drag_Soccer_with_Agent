@@ -8,7 +8,6 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/design-system.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 <style>
-@import url('/static/vendor/fonts/space-grotesk.css');
 .replay-controls { display:flex; justify-content:center; gap:15px; margin-top:20px; }
 .btn-play { font-size:1.1rem; padding:10px 25px; }
 .canvas-wrap{
@@ -212,7 +211,7 @@
     <div class="live-chat" id="live-chat">
       <h4>Match Chat — watching</h4>
       <div id="live-chat-msgs"></div>
-      <div class="lc-readonly">Read-only. Spectators can watch the players' chat but can't post.</div>
+      <div class="lc-readonly" id="live-chat-status" role="status">Read-only. Spectators can watch the players' chat but can't post.</div>
     </div>
     {% endif %}
   </div>
@@ -224,6 +223,7 @@
 import { createPitch2D } from '/static/js/game/pitch-2d.js';
 import { playTrajectory2D } from '/static/js/game/playback-2d.js';
 import { onlineRevision, onlineReplayPlan } from '/static/js/game/player-controls.js';
+import { requestOnlineJSON } from '/static/js/game/online-transport.js';
 const W=1400, H=875;
 const container=document.getElementById('pitch-container');
 const pitch=createPitch2D(container);
@@ -650,6 +650,7 @@ const LIVE = {
   lastKick: -1,
   pollTimer: null,
   polling: false,
+  ready: false,
   chatTimer: null,
   chatAfter: null,
   over: false,
@@ -715,22 +716,22 @@ function liveCompletionMessage(data) {
   return side ? liveMsgEsc(name) + ' wins! Match over.' + link : 'Full time — draw!' + link;
 }
 
-async function pollLive() {
-  if (!LIVE.room || LIVE.over || LIVE.polling || isAnimating) return;
-  LIVE.polling = true;
+async function pollLive(signal) {
+  if (!LIVE.room || LIVE.over || signal.aborted) return;
+  const token = {};
+  LIVE.polling = token;
+  const current = () => LIVE.polling === token && !signal.aborted && !LIVE.over;
   try {
-    const res = await fetch('/online/' + LIVE.room + '/state?since_kick=' + LIVE.lastKick);
-    if (!res.ok) {
-      if ([403, 404].includes(res.status)) endLive('This match is no longer available. <a href="/spectate">Watch another</a>');
-      return;
-    }
-    const data = await res.json();
-    if (data.error || !data.game) { endLive('This match is no longer available. <a href="/spectate">Watch another</a>'); return; }
+    const data = await requestOnlineJSON('/online/' + encodeURIComponent(LIVE.room) + '/state?since_kick=' + LIVE.lastKick,
+      {signal}, {retries:0});
+    if (!current()) return;
+    if (!data.game) throw new Error('The match response was incomplete.');
     document.getElementById('name-a').textContent = data.name_a || 'Player A';
     document.getElementById('name-b').textContent = data.name_b || 'Player B';
     const plan = onlineReplayPlan(data, LIVE.lastKick);
     if (plan.revision < LIVE.lastKick) return;
     for (const move of plan.moves) {
+      if (!current()) return;
       LIVE.lastKick = move.kick_count;
       const raw = move.trajectory;
       const badge = document.getElementById('turn-badge');
@@ -738,9 +739,6 @@ async function pollLive() {
       badge.className = 'turn-badge ' + (move.mover === 'a' ? 'turn-a' : 'turn-b');
       document.getElementById('kick-count').textContent = LIVE.lastKick;
       if (!raw || raw.length === 0) continue;
-      const _preA = raw[0].a ? raw[0].a.map(p => ({ x: p.x, y: p.y })) : [];
-      const _preB = raw[0].b ? raw[0].b.map(p => ({ x: p.x, y: p.y })) : [];
-      const kickerSrv = move.mover === 'a' ? _preA[move.player_idx] : _preB[move.player_idx];
       const wasGoal = move.scored === 'A' || move.scored === 'B';
       if (wasGoal) {
         if (!highlightSilent) SoundManager.goal();
@@ -748,29 +746,39 @@ async function pollLive() {
 
       }
       isAnimating = true;
-      await new Promise(resolve => animateTrajectory(raw, resolve));
-      isAnimating = false;
+      await new Promise(resolve => {
+        const finish = () => { signal.removeEventListener('abort', finish); resolve(); };
+        signal.addEventListener('abort', finish, {once:true});
+        animateTrajectory(raw, finish, current);
+      });
+      if (LIVE.polling === token) isAnimating = false;
     }
-    if (!isAnimating) {
+    if (current()) {
       LIVE.lastKick = plan.revision;
       data.game.online_move_count = plan.revision;
       LIVE.snap(data.game);
       LIVE.hud(data.game);
+      LIVE.ready = true;
+      LIVE.status('Watching <b>' + liveMsgEsc(data.name_a || 'Player A') + '</b> vs <b>' + liveMsgEsc(data.name_b || 'Player B') + '</b>');
       if (data.status === 'done' || data.status === 'cancelled' || data.game.game_over) endLive(liveCompletionMessage(data));
     }
-  } catch (e) { /* transient — retry next tick */ }
-  finally { LIVE.polling = false; isAnimating = false; }
+  } catch (e) {
+    if (signal.aborted) return;
+    if ([403, 404].includes(e.status)) { endLive('This match is no longer available. <a href="/spectate">Watch another</a>'); return; }
+    LIVE.status(liveMsgEsc(e.message) + ' Reconnecting automatically.');
+    throw e;
+  }
+  finally { if (LIVE.polling === token) { LIVE.polling = false; isAnimating = false; } }
 }
 
-async function pollLiveChat() {
-  if (!LIVE.room || LIVE.over) return;
+async function pollLiveChat(signal) {
+  if (!LIVE.room || LIVE.over || !LIVE.ready || signal.aborted) return;
   try {
-    let url = '/chat/messages?scope=match&scope_id=' + LIVE.room + '&limit=60';
+    let url = '/chat/messages?scope=match&scope_id=' + encodeURIComponent(LIVE.room) + '&limit=60';
     if (LIVE.chatAfter !== null) url += '&after=' + LIVE.chatAfter;
-    const res = await fetch(url);
-    if (res.status === 403) return; // match over — stop silently
-    const data = await res.json();
-    if (!data || !data.messages) return;
+    const data = await requestOnlineJSON(url, {signal}, {retries:0});
+    if (signal.aborted || LIVE.over) return;
+    if (!Array.isArray(data.messages)) throw new Error('Could not read match chat.');
     const wrap = document.getElementById('live-chat-msgs');
     data.messages.forEach(function (m) {
       const row = document.createElement('div');
@@ -778,15 +786,23 @@ async function pollLiveChat() {
       row.innerHTML = '<span class="lc-name">' + liveMsgEsc(m.sender_name || m.name || 'Player') + ':</span> ' + liveMsgEsc(m.body || m.text || '');
       wrap.appendChild(row);
     });
+    while (wrap.children.length > 180) wrap.firstElementChild.remove();
     if (data.messages.length) wrap.scrollTop = wrap.scrollHeight;
-    if (data.next_after) LIVE.chatAfter = parseInt(data.next_after, 10);
-  } catch (e) { /* transient */ }
+    const next = Number(data.next_after);
+    if (data.next_after != null && Number.isSafeInteger(next)) LIVE.chatAfter = Math.max(LIVE.chatAfter ?? -1, next);
+    document.getElementById('live-chat-status').textContent = "Read-only. Spectators can watch the players' chat but can't post.";
+  } catch (e) {
+    if (signal.aborted) return;
+    if ([403,404].includes(e.status)) { LIVE.chatTimer?.stop(); return; }
+    document.getElementById('live-chat-status').textContent = 'Chat unavailable. Reconnecting automatically.';
+    throw e;
+  }
 }
 
 function endLive(html) {
-  clearInterval(LIVE.pollTimer);
-  clearInterval(LIVE.chatTimer);
   LIVE.over = true;
+  LIVE.pollTimer?.stop();
+  LIVE.chatTimer?.stop();
   LIVE.status(html);
   const badge = document.getElementById('turn-badge');
   badge.textContent = 'Full time';
@@ -807,27 +823,11 @@ window.__liveState = () => ({
   chatRows: document.querySelectorAll('#live-chat-msgs .lc-row').length,
 });
 
-async function initLive() {
-  try {
-    const res = await fetch('/online/' + LIVE.room + '/state?since_kick=-1');
-    if (!res.ok) { endLive('Could not connect. <a href="/spectate">Watch another</a>'); return; }
-    const data = await res.json();
-    if (data.error || !data.game) { endLive('This match is no longer available. <a href="/spectate">Watch another</a>'); return; }
-    document.getElementById('name-a').textContent = data.name_a || 'Player A';
-    document.getElementById('name-b').textContent = data.name_b || 'Player B';
-    LIVE.lastKick = onlineRevision(data.game, data);
-    data.game.online_move_count = LIVE.lastKick;
-    LIVE.snap(data.game);
-    LIVE.hud(data.game);
-    if (data.status === 'done' || data.status === 'cancelled' || data.game.game_over) { endLive(liveCompletionMessage(data)); return; }
-    LIVE.status('Watching <b>' + liveMsgEsc(data.name_a || 'Player A') + '</b> vs <b>' + liveMsgEsc(data.name_b || 'Player B') + '</b>');
-    pollLive();
-    LIVE.pollTimer = setInterval(pollLive, 1500);
-    pollLiveChat();
-    LIVE.chatTimer = setInterval(pollLiveChat, 2000);
-  } catch (e) {
-    endLive('Could not connect. <a href="/spectate">Watch another</a>');
-  }
+function initLive() {
+  LIVE.pollTimer = AgentSoccerRequests.poll(pollLive, {intervalMs:1500, maxDelayMs:12000});
+  LIVE.chatTimer = AgentSoccerRequests.poll(pollLiveChat, {intervalMs:3000, maxDelayMs:30000});
+  LIVE.pollTimer.start();
+  LIVE.chatTimer.start();
 }
 
 
@@ -841,6 +841,8 @@ const LOSS = {
   match: null,
   traces: [],
   current: -1,
+  generation: 0,
+  requests: {},
   patternsDone: false,
   builtins: LOSS_BUILTINS,
   snap: function (tr) {
@@ -883,12 +885,31 @@ function lossUrl(path) {
   return '/api/loss/models/' + encodeURIComponent(LOSS_MODEL) + path;
 }
 
+function cancelLossTurn() {
+  LOSS.generation++;
+  for (const key of ['playback', 'compare']) {
+    LOSS.requests[key]?.abort();
+    delete LOSS.requests[key];
+  }
+  isAnimating = false;
+}
+
+function lossRequest(key) {
+  LOSS.requests[key]?.abort();
+  const controller = new AbortController(), generation = LOSS.generation;
+  LOSS.requests[key] = controller;
+  return {
+    signal: controller.signal,
+    current: () => !controller.signal.aborted && generation === LOSS.generation && LOSS.requests[key] === controller,
+    finish: () => { if (LOSS.requests[key] === controller) delete LOSS.requests[key]; },
+  };
+}
+
 async function initLossAnalysis() {
   const els = lossEls();
   LOSS.badge();
   try {
-    const res = await fetch(lossUrl('/matches'));
-    const data = await res.json();
+    const data = await AgentSoccerRequests.json(lossUrl('/matches'));
     const matches = data.matches || [];
     if (!matches.length) {
       els.sel.style.display = 'none';
@@ -913,7 +934,7 @@ async function initLossAnalysis() {
       els.sel.appendChild(opt);
     });
     els.sel.onchange = function () { loadLossMatch(els.sel.value); };
-    await renderLossPatterns();
+    void renderLossPatterns();
     await loadLossMatch(matches[0].match_id);
   } catch (e) {
     els.empty.style.display = 'block';
@@ -927,9 +948,12 @@ async function loadLossMatch(matchId) {
   els.detail.innerHTML = '<div class="loss-loading">Loading decisions…</div>';
   LOSS.match = matchId;
   LOSS.current = -1;
+  LOSS.traces = [];
+  cancelLossTurn();
+  const request = lossRequest('match');
   try {
-    const res = await fetch(lossUrl('/matches/' + encodeURIComponent(matchId)));
-    const data = await res.json();
+    const data = await AgentSoccerRequests.json(lossUrl('/matches/' + encodeURIComponent(matchId)), {signal:request.signal});
+    if (!request.current()) return;
     if (data.error || !data.traces || !data.traces.length) {
       els.detail.innerHTML = 'No decisions recorded for this match.';
       return;
@@ -950,12 +974,13 @@ async function loadLossMatch(matchId) {
     });
     selectLossTurn(0);
   } catch (e) {
-    els.detail.innerHTML = 'Could not load this match.';
-  }
+    if (request.current()) els.detail.textContent = e.message;
+  } finally { request.finish(); }
 }
 
 function selectLossTurn(i) {
   if (i < 0 || i >= LOSS.traces.length) return;
+  cancelLossTurn();
   LOSS.current = i;
   const tr = LOSS.traces[i];
   document.querySelectorAll('#loss-strip .hl-cell').forEach(function (c, j) {
@@ -993,46 +1018,49 @@ function selectLossTurn(i) {
 window.playLossTurn = async function () {
   const tr = LOSS.traces[LOSS.current];
   const box = document.getElementById('loss-compare-box');
-  if (!tr) return;
-  const d = tr.decision || {};
+  if (!tr || !box || LOSS.requests.playback) return;
+  const request = lossRequest('playback');
+  let playing = false;
   box.innerHTML = '<div class="loss-loading">Simulating kick…</div>';
   try {
-    const res = await fetch(lossUrl('/matches/' + encodeURIComponent(LOSS.match) +
-                                    '/turns/' + tr.turn + '/playback'), { method: 'POST' });
-    const data = await res.json();
-    if (data.error || !data.trajectory) { box.innerHTML = data.error || 'Could not simulate.'; return; }
+    const data = await AgentSoccerRequests.json(lossUrl('/matches/' + encodeURIComponent(LOSS.match) +
+                                    '/turns/' + tr.turn + '/playback'), {method:'POST', signal:request.signal});
+    if (!request.current()) return;
+    if (!Array.isArray(data.trajectory)) { box.textContent = 'Could not simulate.'; return; }
     const raw = data.trajectory;
     if (Array.isArray(raw[0]?.a)) state.players_a = raw[0].a.map((p,i) => ({...state.players_a[i],...p}));
     if (Array.isArray(raw[0]?.b)) state.players_b = raw[0].b.map((p,i) => ({...state.players_b[i],...p}));
     updatePlayerPositions(state.players_a, state.players_b);
-    const kickerSrv = (tr.state.is_player_a ? state.players_a : state.players_b)[d.player_idx];
     if (data.scored === 'A' || data.scored === 'B') {
       if (!highlightSilent) SoundManager.goal();
       triggerGoalEffect(data.scored === 'A' ? 'a' : 'b');
 
     }
     isAnimating = true;
+    playing = true;
     animateTrajectory(raw, function () {
+      if (!request.current()) return;
       isAnimating = false;
       LOSS.snap(tr);
       LOSS.badge();
-    });
-    box.innerHTML = '<div class="loss-loading">Played: ' + (data.desc || 'kick simulated') + '</div>';
+      request.finish();
+    }, request.current);
+    box.textContent = 'Played: ' + (data.desc || 'kick simulated');
   } catch (e) {
-    box.innerHTML = 'Could not simulate the kick.';
-  }
+    if (request.current()) box.textContent = e.message;
+  } finally { if (!playing) request.finish(); }
 };
 
 window.compareLossTurn = async function (modelKey, quiet) {
   const tr = LOSS.traces[LOSS.current];
   const box = document.getElementById('loss-compare-box');
   if (!tr || !box) return;
+  const request = lossRequest('compare');
   if (!quiet) box.innerHTML = '<div class="loss-loading">Thinking…</div>';
   try {
-    const res = await fetch(lossUrl('/matches/' + encodeURIComponent(LOSS.match) +
-                                    '/turns/' + tr.turn + '/compare?model=' + encodeURIComponent(modelKey)));
-    const data = await res.json();
-    if (data.error) { if (!quiet) box.innerHTML = data.error; return; }
+    const data = await AgentSoccerRequests.json(lossUrl('/matches/' + encodeURIComponent(LOSS.match) +
+                                    '/turns/' + tr.turn + '/compare?model=' + encodeURIComponent(modelKey)), {signal:request.signal});
+    if (!request.current()) return;
     const y = data.yours || {}, t = data.theirs || {}, diff = data.diff || {};
     let note;
     if (t.player_idx !== y.player_idx) {
@@ -1047,21 +1075,20 @@ window.compareLossTurn = async function (modelKey, quiet) {
       note = 'Very similar to what your model did — this turn wasn\'t the problem.';
     }
     box.innerHTML =
-      '<div class="loss-compare-title">' + t.name + ' would do: player <b>' + t.player_idx + '</b> · ' +
+      '<div class="loss-compare-title">' + liveMsgEsc(t.name) + ' would do: player <b>' + t.player_idx + '</b> · ' +
         'angle <b>' + t.angle + '°</b> · power <b>' + t.power + '</b></div>' +
       '<div class="loss-compare-note">' + note + '</div>' +
       '<div class="loss-caveat">One turn isn\'t a verdict — this only shows what a built-in agent picks ' +
       'given the exact same situation.</div>';
   } catch (e) {
-    if (!quiet) box.innerHTML = 'Comparison failed.';
-  }
+    if (!quiet && request.current()) box.textContent = e.message;
+  } finally { request.finish(); }
 };
 
 async function renderLossPatterns() {
   const els = lossEls();
   try {
-    const res = await fetch(lossUrl('/patterns'));
-    const p = await res.json();
+    const p = await AgentSoccerRequests.json(lossUrl('/patterns'));
     if (!p || !p.n_matches) { els.patterns.innerHTML = '<div class="loss-caveat">No pattern data yet.</div>'; return; }
     const rec = p.record || {};
     const outs = p.outcomes || {};
@@ -1108,7 +1135,8 @@ window.__lossState = function () {
 
 //  Init
 (async () => {
-  try{pitch.setTheme(await fetch('/api/customization').then(r=>r.json()));}catch(_){}
+  // Cosmetic account settings must never hold up the match or replay.
+  AgentSoccerRequests.json('/api/customization', {timeoutMs:5000}).then(theme=>pitch.setTheme(theme)).catch(()=>{});
 
   if (LIVE_ROOM) {
     initLive();
